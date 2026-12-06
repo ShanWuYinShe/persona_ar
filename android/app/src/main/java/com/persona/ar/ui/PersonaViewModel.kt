@@ -19,6 +19,20 @@ import com.persona.ar.character.loader.PersonaModelManager
 import com.persona.ar.character.skeleton.SkeletonStance
 import com.persona.ar.data.api.ApiClient
 import com.persona.ar.data.api.PersonaWebSocketClient
+import com.persona.ar.data.api.SpaceApi
+import com.persona.ar.data.api.SpaceWebSocketClient
+import com.persona.ar.data.api.spaceBodyOrThrow
+import com.persona.ar.data.space.SpaceCalibrateRequest
+import com.persona.ar.data.space.SpaceCreateRequest
+import com.persona.ar.data.space.SpaceInteractionMessage
+import com.persona.ar.data.space.SpaceJoinRequest
+import com.persona.ar.data.space.SpaceMath
+import com.persona.ar.data.space.SpaceParticipant
+import com.persona.ar.data.space.SpacePoint
+import com.persona.ar.data.space.SpacePoseMessage
+import com.persona.ar.data.space.SpaceSnapshot
+import com.persona.ar.data.space.SpaceStance
+import com.persona.ar.data.space.SpaceTransform
 import com.persona.ar.data.model.ActionType
 import com.persona.ar.data.model.BubbleDisplayMode
 import com.persona.ar.data.model.ChatMessage
@@ -35,7 +49,9 @@ import com.persona.ar.data.repository.PersonaRepository
 import com.persona.ar.util.MemoryCategoryMapper
 import com.persona.ar.util.PersonaTextSanitizer
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -53,6 +69,18 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
     private val modelManager = PersonaModelManager(application)
     private val preferences = PersonaPreferences(application)
     private val wsClient = PersonaWebSocketClient()
+    private val spaceWs = SpaceWebSocketClient()
+    private var spacePublishJob: Job? = null
+    @Volatile private var spaceRoomId: String? = null
+    @Volatile private var spaceSelfId: String? = null
+    @Volatile private var spaceTransform: SpaceTransform? = null
+    @Volatile private var spaceParticipants: List<SpaceParticipant> = emptyList()
+    @Volatile private var selfRoomX = 0.0
+    @Volatile private var selfRoomZ = 0.0
+    @Volatile private var selfRoomYaw = 0.0
+    @Volatile private var selfRoomPoseValid = false
+    private var spaceToastToken = 0L
+    private val spaceDisplayName: String = "旅人" + (1000..9999).random()
     private val vibrator = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
         application.getSystemService(android.os.VibratorManager::class.java)?.defaultVibrator
     } else {
@@ -77,6 +105,7 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
         setupAudioPlayer()
         setupVoiceRecorder()
         setupWebSocket()
+        setupSpace()
         setupSensors()
         setupModelManager()
         observeServerReachability()
@@ -1610,8 +1639,519 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    // ===================== 共享物理空间：附近替身 / 两点评分校准 / 互动 =====================
+
+    private fun setupSpace() {
+        spaceWs.onReady = { snapshot -> applySpaceSnapshot(snapshot) }
+        spaceWs.onSnapshot = { snapshot -> applySpaceSnapshot(snapshot) }
+        spaceWs.onPose = { pose -> onSpacePoseReceived(pose) }
+        spaceWs.onInteraction = { message -> onSpaceInteractionReceived(message) }
+        spaceWs.onError = { error ->
+            updateSpace { it.copy(errorText = error, isBusy = false) }
+        }
+        spaceWs.onClosed = {
+            if (spaceRoomId != null) {
+                updateSpace { it.copy(errorText = "共享空间连接已断开，请重新进入", isBusy = false) }
+            }
+        }
+    }
+
+    private fun updateSpace(block: (SpaceUiState) -> SpaceUiState) {
+        _uiState.update { it.copy(spaceState = block(it.spaceState)) }
+    }
+
+    private fun applySpaceSnapshot(snapshot: SpaceSnapshot) {
+        val previous = _uiState.value.spaceState
+        spaceRoomId = snapshot.roomId
+        val self = snapshot.self
+        val resolvedSelfId = self?.id ?: previous.selfId ?: spaceSelfId
+        if (resolvedSelfId != null) spaceSelfId = resolvedSelfId
+
+        val transform = self?.transform?.takeIf { it.valid }
+        spaceTransform = transform
+        spaceParticipants = snapshot.participants
+
+        val selfParticipant = snapshot.participants.firstOrNull { it.id == spaceSelfId }
+        if (selfParticipant != null && selfParticipant.updatedAt > 0) {
+            selfRoomX = selfParticipant.x
+            selfRoomZ = selfParticipant.z
+            selfRoomYaw = selfParticipant.yaw
+            selfRoomPoseValid = true
+        }
+
+        val calibrated = snapshot.calibrated && transform != null
+        val selfCalibrated = self?.calibrationReady == true
+        val waitingForPeer = selfCalibrated && !calibrated
+        val neighbors = buildSpaceNeighborList(snapshot.participants, previous.neighbors)
+        val participants = withLocalNeighborMetrics(snapshot.participants)
+        val justCalibrated = calibrated && !previous.calibrated
+
+        updateSpace { state ->
+            state.copy(
+                roomId = snapshot.roomId,
+                roomCode = snapshot.code,
+                selfId = spaceSelfId,
+                selfDisplayName = spaceDisplayName,
+                isHost = snapshot.hostId == spaceSelfId,
+                calibrated = calibrated,
+                selfCalibrated = selfCalibrated,
+                waitingForPeer = waitingForPeer,
+                transform = transform,
+                participants = participants,
+                neighbors = neighbors,
+                isBusy = false,
+                errorText = null,
+                calibrationStep = if (calibrated) 0 else if (state.calibrationStep == 3) 3 else state.calibrationStep
+            )
+        }
+
+        if (justCalibrated) {
+            showSpaceToast("空间对齐完成，附近的伙伴已就位")
+            startSpacePoseLoop()
+        }
+    }
+
+    private fun buildSpaceNeighborList(
+        participants: List<SpaceParticipant>,
+        previousNeighbors: List<SpaceNeighborUi>
+    ): List<SpaceNeighborUi> {
+        val prevById = previousNeighbors.associateBy { it.id }
+        val self = participants.firstOrNull { it.id == spaceSelfId && it.updatedAt > 0 }
+        val hasSelf = selfRoomPoseValid || self != null
+        val selfX = if (selfRoomPoseValid) selfRoomX else self?.x ?: 0.0
+        val selfZ = if (selfRoomPoseValid) selfRoomZ else self?.z ?: 0.0
+        val selfYaw = if (selfRoomPoseValid) selfRoomYaw else self?.yaw ?: 0.0
+        return participants
+            .filter { it.id != spaceSelfId }
+            .map { p ->
+                val hasPose = p.updatedAt > 0
+                val distance = if (hasSelf && hasPose) {
+                    SpaceMath.distanceMeters(selfX, selfZ, p.x, p.z)
+                } else {
+                    p.distanceMeters
+                }
+                val bearing = if (hasSelf && hasPose) {
+                    SpaceMath.bearingDegrees(selfX, selfZ, selfYaw, p.x, p.z)
+                } else {
+                    p.bearingDegrees
+                }
+                val prev = prevById[p.id]
+                SpaceNeighborUi(
+                    id = p.id,
+                    displayName = p.displayName,
+                    personaId = p.personaId,
+                    isHost = p.isHost,
+                    roomX = p.x,
+                    roomZ = p.z,
+                    roomYaw = p.yaw,
+                    stance = p.stance,
+                    distanceMeters = distance,
+                    bearingDegrees = bearing,
+                    online = p.online,
+                    hasPose = hasPose,
+                    action = prev?.action ?: ActionType.IDLE,
+                    actionStartedAtNanos = prev?.actionStartedAtNanos ?: 0L
+                )
+            }
+            .sortedBy { it.distanceMeters }
+    }
+
+    private fun withLocalNeighborMetrics(participants: List<SpaceParticipant>): List<SpaceParticipant> {
+        if (!selfRoomPoseValid) return participants
+        return participants.map { p ->
+            if (p.id == spaceSelfId || p.updatedAt <= 0) p
+            else p.copy(
+                distanceMeters = SpaceMath.distanceMeters(selfRoomX, selfRoomZ, p.x, p.z),
+                bearingDegrees = SpaceMath.bearingDegrees(selfRoomX, selfRoomZ, selfRoomYaw, p.x, p.z)
+            )
+        }
+    }
+
+    private fun onSpacePoseReceived(message: SpacePoseMessage) {
+        if (message.participantId == spaceSelfId) {
+            selfRoomX = message.x
+            selfRoomZ = message.z
+            selfRoomYaw = message.yaw
+            selfRoomPoseValid = true
+        }
+        val current = spaceParticipants
+        if (current.none { it.id == message.participantId }) return
+        val updatedParticipants = current.map { p ->
+            if (p.id != message.participantId) p
+            else p.copy(
+                x = message.x,
+                z = message.z,
+                yaw = message.yaw,
+                stance = message.stance,
+                updatedAt = message.updatedAt,
+                online = true
+            )
+        }
+        spaceParticipants = updatedParticipants
+        val participants = withLocalNeighborMetrics(updatedParticipants)
+        val neighbors = buildSpaceNeighborList(updatedParticipants, _uiState.value.spaceState.neighbors)
+        updateSpace { it.copy(participants = participants, neighbors = neighbors) }
+    }
+
+    private fun startSpacePoseLoop() {
+        spacePublishJob?.cancel()
+        spacePublishJob = viewModelScope.launch {
+            while (isActive) {
+                publishSpacePose()
+                delay(420L)
+            }
+        }
+    }
+
+    private fun publishSpacePose() {
+        val space = _uiState.value.spaceState
+        val transform = space.transform ?: spaceTransform
+        if (space.roomId == null || !space.calibrated || transform == null || !transform.valid) return
+        val anchor = _uiState.value.spatialAnchor
+        if (!anchor.isAnchored) return
+
+        val (roomX, roomZ, roomYaw) = SpaceMath.localToRoom(
+            transform,
+            anchor.worldAnchorX.toDouble(),
+            anchor.worldAnchorZ.toDouble(),
+            anchor.rotationYaw.toDouble()
+        )
+        selfRoomX = roomX
+        selfRoomZ = roomZ
+        selfRoomYaw = roomYaw
+        selfRoomPoseValid = true
+
+        // 服务端持有本机 local→room 变换：客户端上报本机原始位姿，由服务端换算成房间坐标后广播。
+        // 若这里再手动 localToRoom 会二次变换，远端替身与距离都会被搬错位置。
+        spaceWs.sendPose(
+            anchor.worldAnchorX.toDouble(),
+            anchor.worldAnchorZ.toDouble(),
+            anchor.rotationYaw.toDouble(),
+            if (anchor.skeletonStance == SkeletonStance.SITTING) SpaceStance.SITTING else SpaceStance.STANDING
+        )
+
+        val participants = withLocalNeighborMetrics(spaceParticipants)
+        val neighbors = buildSpaceNeighborList(spaceParticipants, space.neighbors)
+        updateSpace { it.copy(participants = participants, neighbors = neighbors) }
+    }
+
+    fun createSpaceRoom() {
+        val space = _uiState.value.spaceState
+        if (space.isBusy || space.isInRoom) return
+        updateSpace { it.copy(isBusy = true, errorText = null) }
+        val personaId = activePersonaId()
+        viewModelScope.launch {
+            runCatching {
+                SpaceApi.service().createRoom(SpaceCreateRequest(spaceDisplayName, personaId)).spaceBodyOrThrow()
+            }.onSuccess { response ->
+                enterSpaceRoom(response.roomId, response.selfId, response.code)
+                applySpaceSnapshot(response.snapshot)
+                showSpaceToast("共享空间已创建，空间码 ${response.code}")
+            }.onFailure { error ->
+                updateSpace { it.copy(isBusy = false, errorText = error.message ?: "创建共享空间失败") }
+            }
+        }
+    }
+
+    fun joinSpaceRoom(rawCode: String) {
+        val code = rawCode.trim().uppercase()
+        if (code.length < 4) {
+            updateSpace { it.copy(errorText = "请输入正确的共享空间码") }
+            return
+        }
+        val space = _uiState.value.spaceState
+        if (space.isBusy) return
+        if (space.isInRoom) leaveSpaceRoom()
+        updateSpace { it.copy(isBusy = true, errorText = null) }
+        val personaId = activePersonaId()
+        viewModelScope.launch {
+            runCatching {
+                SpaceApi.service().joinRoom(SpaceJoinRequest(code, spaceDisplayName, personaId)).spaceBodyOrThrow()
+            }.onSuccess { response ->
+                enterSpaceRoom(response.roomId, response.selfId, response.code)
+                applySpaceSnapshot(response.snapshot)
+                showSpaceToast("已进入共享空间 ${response.code}")
+            }.onFailure { error ->
+                updateSpace { it.copy(isBusy = false, errorText = error.message ?: "加入共享空间失败") }
+            }
+        }
+    }
+
+    private fun enterSpaceRoom(roomId: String, selfId: String, code: String) {
+        spaceRoomId = roomId
+        spaceSelfId = selfId
+        spaceTransform = null
+        selfRoomPoseValid = false
+        updateSpace {
+            it.copy(
+                roomId = roomId,
+                roomCode = code,
+                selfId = selfId,
+                selfDisplayName = spaceDisplayName,
+                isDialogOpen = true,
+                isBusy = false,
+                errorText = null
+            )
+        }
+        spaceWs.disconnect()
+        spaceWs.connect(ApiClient.baseUrl, roomId, selfId)
+        startSpacePoseLoop()
+    }
+
+    fun leaveSpaceRoom() {
+        val space = _uiState.value.spaceState
+        val roomId = space.roomId
+        val selfId = space.selfId ?: spaceSelfId
+        spacePublishJob?.cancel()
+        spacePublishJob = null
+        spaceWs.disconnect()
+        spaceRoomId = null
+        spaceSelfId = null
+        spaceTransform = null
+        spaceParticipants = emptyList()
+        selfRoomPoseValid = false
+        _uiState.update { it.copy(spaceState = SpaceUiState()) }
+        if (roomId != null && selfId != null) {
+            viewModelScope.launch {
+                runCatching {
+                    SpaceApi.service().leaveRoom(roomId, mapOf("participant_id" to selfId))
+                }
+            }
+        }
+    }
+
+    fun setSpaceDialogOpen(open: Boolean) {
+        updateSpace { it.copy(isDialogOpen = open, errorText = null) }
+        val space = _uiState.value.spaceState
+        if (open && space.roomId != null) refreshSpaceSnapshot()
+    }
+
+    private fun refreshSpaceSnapshot() {
+        val roomId = spaceRoomId ?: return
+        val selfId = spaceSelfId ?: return
+        viewModelScope.launch {
+            runCatching {
+                SpaceApi.service().getRoom(roomId, selfId).spaceBodyOrThrow()
+            }.onSuccess { snapshot -> applySpaceSnapshot(snapshot) }
+        }
+    }
+
+    fun dismissSpaceError() {
+        updateSpace { it.copy(errorText = null) }
+    }
+
+    fun startSpaceCalibration() {
+        val space = _uiState.value.spaceState
+        if (space.roomId == null) {
+            updateSpace { it.copy(errorText = "请先创建或加入一个共享空间") }
+            return
+        }
+        if (!_uiState.value.spatialAnchor.isAnchored) {
+            updateSpace { it.copy(errorText = "请先把伙伴放到桌面上，再采集校准点") }
+            return
+        }
+        updateSpace {
+            it.copy(
+                calibrationStep = 1,
+                calibrationScreens = emptyList(),
+                calibrationWorldPoints = emptyList(),
+                waitingForPeer = false,
+                isDialogOpen = false,
+                errorText = null
+            )
+        }
+        showSpaceToast("请在桌面上轻触参照点 A")
+    }
+
+    /** AR 层两次校准点击入口：第一次记 A，第二次记 B 并提交双方对齐 */
+    fun onSpaceCalibrationTap(normalizedX: Float, normalizedY: Float) {
+        val space = _uiState.value.spaceState
+        if (space.calibrationStep != 1 && space.calibrationStep != 2) return
+        val point = universalTracker.pointOnSupportPlane(normalizedX, normalizedY)
+        if (point == null) {
+            showSpaceToast("这里看不到桌面，请稍微俯视桌面后再点")
+            return
+        }
+        val screen = normalizedX to normalizedY
+        val world = point[0].toDouble() to point[2].toDouble()
+        val screens = space.calibrationScreens + screen
+        val worlds = space.calibrationWorldPoints + world
+
+        if (space.calibrationStep == 1) {
+            updateSpace {
+                it.copy(
+                    calibrationStep = 2,
+                    calibrationScreens = screens,
+                    calibrationWorldPoints = worlds
+                )
+            }
+            showSpaceToast("已记录 A，请再点选相距至少 15cm 的参照点 B")
+            return
+        }
+
+        val a = space.calibrationWorldPoints[0]
+        if (SpaceMath.distanceMeters(a.first, a.second, world.first, world.second) < 0.15) {
+            updateSpace {
+                it.copy(
+                    calibrationStep = 1,
+                    calibrationScreens = emptyList(),
+                    calibrationWorldPoints = emptyList()
+                )
+            }
+            showSpaceToast("两个点太近了，请重新点选相距至少 15cm 的两个参照点")
+            return
+        }
+        updateSpace {
+            it.copy(
+                calibrationStep = 3,
+                calibrationScreens = screens,
+                calibrationWorldPoints = worlds,
+                isBusy = true
+            )
+        }
+        submitSpaceCalibration(a, world)
+    }
+
+    private fun submitSpaceCalibration(a: Pair<Double, Double>, b: Pair<Double, Double>) {
+        val roomId = spaceRoomId ?: return
+        android.util.Log.i(
+            "SpaceCalibration",
+            "local A=(${a.first}, ${a.second}) B=(${b.first}, ${b.second}) baseline=${SpaceMath.distanceMeters(a.first, a.second, b.first, b.second)}"
+        )
+        val selfId = spaceSelfId ?: return
+        viewModelScope.launch {
+            runCatching {
+                SpaceApi.service().calibrate(
+                    roomId,
+                    SpaceCalibrateRequest(
+                        participantId = selfId,
+                        a = SpacePoint(a.first, a.second),
+                        b = SpacePoint(b.first, b.second)
+                    )
+                ).spaceBodyOrThrow()
+            }.onSuccess { response ->
+                applySpaceSnapshot(response.snapshot)
+                val calibrated = response.snapshot.calibrated && response.snapshot.self?.transform?.valid == true
+                if (calibrated) {
+                    updateSpace { it.copy(calibrationStep = 0, waitingForPeer = false, isBusy = false) }
+                    showSpaceToast("空间对齐完成，附近伙伴已就位")
+                    startSpacePoseLoop()
+                } else {
+                    updateSpace { it.copy(calibrationStep = 0, waitingForPeer = true, isBusy = false) }
+                    showSpaceToast("已提交校准点，等待对方在相同的两点采集…")
+                }
+            }.onFailure { error ->
+                updateSpace {
+                    it.copy(
+                        calibrationStep = 0,
+                        isBusy = false,
+                        errorText = error.message ?: "校准提交失败"
+                    )
+                }
+            }
+        }
+    }
+
+    fun cancelSpaceCalibration() {
+        updateSpace {
+            it.copy(
+                calibrationStep = 0,
+                calibrationScreens = emptyList(),
+                calibrationWorldPoints = emptyList(),
+                waitingForPeer = false
+            )
+        }
+    }
+
+    fun setSpaceInteractionTarget(targetId: String?) {
+        updateSpace { it.copy(interactionTargetId = targetId) }
+    }
+
+    fun onSpaceInteract(targetId: String, kind: String) {
+        val neighbor = _uiState.value.spaceState.neighbors.firstOrNull { it.id == targetId }
+        spaceWs.sendInteraction(targetId, kind)
+        updateSpace { it.copy(interactionTargetId = null) }
+        showSpaceToast("已向 ${neighbor?.displayName ?: "附近的人"}${spaceInteractionLabel(kind)}")
+    }
+
+    private fun onSpaceInteractionReceived(message: SpaceInteractionMessage) {
+        viewModelScope.launch {
+            if (message.targetId == spaceSelfId) {
+                val fromName = message.fromName.ifBlank { "附近的人" }
+                val action = spaceInteractionAction(message.kind)
+                val startedAt = System.nanoTime()
+                updateSpace { state ->
+                    state.copy(
+                        neighbors = state.neighbors.map { neighbor ->
+                            if (neighbor.id == message.fromId) {
+                                neighbor.copy(action = action, actionStartedAtNanos = startedAt)
+                            } else neighbor
+                        }
+                    )
+                }
+                showSpaceToast("$fromName${spaceInteractionLabel(message.kind)}")
+                addSpaceFloatingFx("$fromName${spaceInteractionLabel(message.kind)}")
+                delay((ActionTiming.durationOf(action) * 1000f).toLong().coerceAtLeast(1200L))
+                updateSpace { state ->
+                    state.copy(
+                        neighbors = state.neighbors.map { neighbor ->
+                            if (neighbor.id == message.fromId && neighbor.actionStartedAtNanos == startedAt) {
+                                neighbor.copy(action = ActionType.IDLE, actionStartedAtNanos = 0L)
+                            } else neighbor
+                        }
+                    )
+                }
+            } else if (message.fromId == spaceSelfId) {
+                val targetName = _uiState.value.spaceState.neighbors
+                    .firstOrNull { it.id == message.targetId }?.displayName ?: "对方"
+                showSpaceToast("已向 $targetName${spaceInteractionLabel(message.kind)}")
+            }
+        }
+    }
+
+    private fun spaceInteractionLabel(kind: String): String = when (kind) {
+        "wave" -> "挥了挥手"
+        "heart" -> "比了个心"
+        "greet" -> "打了个招呼"
+        "nod" -> "点了点头"
+        else -> "打了招呼"
+    }
+
+    private fun spaceInteractionAction(kind: String): ActionType = when (kind) {
+        "wave" -> ActionType.WAVE
+        "heart" -> ActionType.BLUSH
+        "greet" -> ActionType.BOW
+        "nod" -> ActionType.NOD
+        else -> ActionType.NOD
+    }
+
+    private fun showSpaceToast(text: String) {
+        val token = ++spaceToastToken
+        updateSpace { it.copy(toastText = text) }
+        viewModelScope.launch {
+            delay(2800L)
+            if (spaceToastToken == token) {
+                updateSpace { it.copy(toastText = null) }
+            }
+        }
+    }
+
+    private fun addSpaceFloatingFx(text: String) {
+        val fx = FloatingTouchFxItem(text = text, x = 0.5f, y = 0.22f)
+        _uiState.update { it.copy(floatingTouchFx = it.floatingTouchFx + fx) }
+        viewModelScope.launch {
+            delay(1600L)
+            _uiState.update { current ->
+                current.copy(floatingTouchFx = current.floatingTouchFx.filter { it.id != fx.id })
+            }
+        }
+    }
+
     override fun onCleared() {
         super.onCleared()
+        spacePublishJob?.cancel()
+        spacePublishJob = null
+        spaceWs.disconnect()
         wsClient.disconnect()
         audioPlayer.release()
         voiceRecorder.release()
