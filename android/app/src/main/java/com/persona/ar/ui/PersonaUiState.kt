@@ -65,6 +65,8 @@ data class PersonaUiState(
     val streamingText: String? = null,
     // 触碰与羁绊即时浮空动画粒子 (Floating FX)
     val floatingTouchFx: List<FloatingTouchFxItem> = emptyList(),
+    // 共享物理空间（附近的其他替身、两点评分校准与互动）
+    val spaceState: SpaceUiState = SpaceUiState(),
     val errorMessage: String? = null
 )
 

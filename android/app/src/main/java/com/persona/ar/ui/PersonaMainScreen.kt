@@ -16,6 +16,7 @@ import androidx.compose.material.icons.filled.AccessibilityNew
 import androidx.compose.material.icons.filled.AirlineSeatReclineNormal
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Visibility
@@ -45,9 +46,15 @@ import com.persona.ar.character.skeleton.SkeletonStance
 import com.persona.ar.ui.components.ChatOverlay
 import com.persona.ar.ui.components.MemoryNotebookDialog
 import com.persona.ar.ui.components.PersonaStoreDialog
+import com.persona.ar.ui.components.RemoteAvatarHolograms
+import com.persona.ar.ui.components.RemoteAvatarTags
 import com.persona.ar.ui.components.SettingsDialog
+import com.persona.ar.ui.components.SpaceDialog
+import com.persona.ar.ui.components.SpaceDialogState
+import com.persona.ar.ui.components.SpaceInteractionSheet
 import com.persona.ar.ui.components.StatusBadge
 import com.persona.ar.ui.components.VoiceInputBar
+import com.persona.ar.ui.components.buildRemoteAvatarRenderList
 import com.persona.ar.util.SnapshotHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -82,6 +89,22 @@ fun PersonaMainScreen(
             .substringBefore("（")
             .substringBefore("(")
             .ifBlank { "星野" }
+    }
+    // 附近其他用户的替身：房间坐标经本机校准逆变换落回当前 AR 世界（未校准则为空）
+    val remoteAvatars = remember(
+        uiState.spatialAnchor,
+        uiState.spaceState.calibrated,
+        uiState.spaceState.transform,
+        uiState.spaceState.neighbors
+    ) {
+        // 房间未完成双方校准前，服务端可能回退广播成员本地坐标；
+        // 直接渲染会把替身放到错误位置，宁可不显示也不误导用户。
+        if (!uiState.spaceState.calibrated) emptyList()
+        else buildRemoteAvatarRenderList(
+            anchor = uiState.spatialAnchor,
+            transform = uiState.spaceState.transform,
+            neighbors = uiState.spaceState.neighbors
+        )
     }
 
     BoxWithConstraints(
@@ -191,6 +214,13 @@ fun PersonaMainScreen(
 
         // 2. 纯 3D 手办现实空间投射层 (Filament PBR + 全身体态骨骼 + 6DoF 360° 空间定位)
         if (hasCameraPermission) {
+            // 2.0 附近替身全息层：纯 Canvas 绘制，放在本机手办层下方，正确遮挡且不抢触摸
+            if (remoteAvatars.isNotEmpty()) {
+                RemoteAvatarHolograms(
+                    avatars = remoteAvatars,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
             Character3DRenderer(
                 visualState = uiState.visualState,
                 trackingStatus = uiState.arTrackingStatus,
@@ -203,8 +233,19 @@ fun PersonaMainScreen(
                 onDragEnd = { viewModel.onDragEnd() },
                 onTouchPart = { part, x, y -> viewModel.onTouchPart(part, x, y) },
                 onFigureCaptureReady = { provider -> figureFrameProvider = provider },
+                calibrationMode = uiState.spaceState.calibrationStep in 1..2,
+                calibrationPoints = uiState.spaceState.calibrationScreens,
+                onCalibrationTap = { x, y -> viewModel.onSpaceCalibrationTap(x, y) },
                 modifier = Modifier.fillMaxSize()
             )
+            // 2.2 附近替身名牌层：在 3D 手办层之上、HUD 之下，只有名牌自身接收点击
+            if (remoteAvatars.isNotEmpty()) {
+                RemoteAvatarTags(
+                    avatars = remoteAvatars,
+                    onAvatarTap = { id -> viewModel.setSpaceInteractionTarget(id) },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
 
         // 3. 拟人思考态反馈泡泡 (当后端 AI 推理延迟时展示，化解用户等待焦虑，带韵律思考光点)
@@ -370,6 +411,60 @@ fun PersonaMainScreen(
                                 .padding(horizontal = 5.dp, vertical = 1.dp)
                         )
                     }
+                }
+
+                // N. 共享空间：发现附近其他用户的现实替身，并直接互动
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    val nearbyCount = uiState.spaceState.visibleNeighbors.size
+                    val inRoom = uiState.spaceState.isInRoom
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(if (inRoom) Color(0xFF00E5FF) else Color(0xE6FFFDF9))
+                            .border(1.8.dp, Color(0xFF00E5FF), CircleShape)
+                            .clickable { viewModel.setSpaceDialogOpen(true) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Groups,
+                            contentDescription = "附近的人与共享空间",
+                            tint = if (inRoom) Color(0xFF281C38) else Color(0xFF0091EA),
+                            modifier = Modifier.size(22.dp)
+                        )
+                        if (nearbyCount > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .offset(x = 2.dp, y = (-2).dp)
+                                    .size(18.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFFF5277))
+                                    .border(1.dp, Color.White, CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (nearbyCount > 9) "9+" else "$nearbyCount",
+                                    color = Color.White,
+                                    fontSize = 8.sp,
+                                    fontWeight = FontWeight.Black
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = "附近",
+                        color = Color.White,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(0xAA281C38))
+                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                    )
                 }
 
                 // A. 实景视野多模态交互纽扣 (让二次元伴侣看懂眼前真实的桌面与物体)
@@ -650,7 +745,84 @@ fun PersonaMainScreen(
             }
         }
 
+        // 9.5 共享空间状态提示：等待对方校准 / 操作反馈
+        if (uiState.spaceState.waitingForPeer) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 152.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(0xF2281C38))
+                    .border(1.2.dp, Color(0xFF00E5FF), RoundedCornerShape(16.dp))
+                    .clickable { viewModel.cancelSpaceCalibration() }
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
+            ) {
+                Text(
+                    text = "已提交校准点，等待对方在相同两点采集 · 点击取消",
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        }
+
+        uiState.spaceState.toastText?.let { toast ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 206.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(0xF2FFFDF9))
+                    .border(1.6.dp, Color(0xFF00E5FF), RoundedCornerShape(16.dp))
+                    .padding(horizontal = 14.dp, vertical = 7.dp)
+            ) {
+                Text(
+                    text = toast,
+                    color = Color(0xFF281C38),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Black
+                )
+            }
+        }
+
+        // 9.6 点击附近替身名牌后的快捷互动面板
+        val interactionAvatar = remoteAvatars.firstOrNull { it.id == uiState.spaceState.interactionTargetId }
+        if (interactionAvatar != null) {
+            SpaceInteractionSheet(
+                avatar = interactionAvatar,
+                onDismiss = { viewModel.setSpaceInteractionTarget(null) },
+                onInteract = { id, kind -> viewModel.onSpaceInteract(id, kind) }
+            )
+        }
+
         // 10. 弹窗层
+        if (uiState.spaceState.isDialogOpen) {
+            val space = uiState.spaceState
+            SpaceDialog(
+                state = SpaceDialogState(
+                    roomCode = space.roomCode,
+                    calibrated = space.calibrated,
+                    isHost = space.isHost,
+                    selfCalibrated = space.selfCalibrated,
+                    waitingForPeer = space.waitingForPeer,
+                    calibrationStep = space.calibrationStep,
+                    participants = space.participants,
+                    lastInteractionText = null,
+                    errorText = space.errorText,
+                    isBusy = space.isBusy
+                ),
+                onDismiss = { viewModel.setSpaceDialogOpen(false) },
+                onCreateRoom = { viewModel.createSpaceRoom() },
+                onJoinRoom = { code -> viewModel.joinSpaceRoom(code) },
+                onLeaveRoom = { viewModel.leaveSpaceRoom() },
+                onStartCalibration = { viewModel.startSpaceCalibration() },
+                onCancelCalibration = { viewModel.cancelSpaceCalibration() },
+                onInteract = { targetId, kind -> viewModel.onSpaceInteract(targetId, kind) }
+            )
+        }
+
         if (uiState.isMemoryNotebookOpen) {
             MemoryNotebookDialog(
                 partnerName = uiState.activeModel?.name ?: uiState.personaStatus?.name ?: "星野",
