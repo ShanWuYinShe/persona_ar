@@ -61,6 +61,7 @@ func RegisterRoutes(r *gin.Engine) {
 	RegisterLLMRoutes(apiV1)
 	RegisterASRRoutes(apiV1)
 	RegisterWebSocketRoutes(apiV1)
+	RegisterSpaceRoutes(apiV1)
 }
 
 func handleChatInteract(c *gin.Context) {
