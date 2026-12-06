@@ -25,6 +25,16 @@
 - 表情与口型：Face 网格带 VRM morph（`ALL_/BRW_/EYE_/MTH_*`），用 `RenderableManager.setMorphWeights` 驱动表情预设、随机眨眼与 `MTH_A` 口型；口型振幅来自 `AudioPlayer` 的 `Visualizer` 真实音频 RMS，失败时回退模拟波形。
 - 动作时序：时长统一定义在 `ActionTiming`；`PersonaViewModel` 以 `System.nanoTime()` 记录动作开始时刻，`FigureScene` 用 Choreographer 帧时间计算进度，动作播完自动回落 IDLE。设置页「3D 动作演出预览」是所有动作的真机回归入口。
 - 3D 蒙皮/表情/动作相关改动必须在 JVM 单测（`android/app/src/test/.../animation`）覆盖纯数学与动画曲线，`./gradlew :app:testDebugUnitTest` 全绿；CI 已加入该任务。
+- **桌面平面地标 6DoF 定位**（`ar/PlanarPoseSolver.kt`）：`KeyframeVisualTracker` 输出关键帧 RANSAC 内点特征，`UniversalSensorSurfaceTracker` 在换帧时用当前位姿把关键帧特征反投影到桌面平面（`SpatialMath3D.backProjectScreenToPlane`）建立固定 3D 地标；之后每帧用 `C × d = X × d` 线性最小二乘解相机位置，不依赖帧间尺度递推。改动必须保留「无特征观测回退旧射线-尺度融合」的兼容路径，并通过 `PlanarPoseSolverTest` 与 `UniversalSensorSurfaceTrackerTest` 的往返轨迹回归（沿圆弧去返后相机位置与模型投影回到起点）。
+- **出画方位箭头**（`ui/components/SpatialDirectionIndicator.kt`）：`ARSpatialAnchor` 提供 `bearingDegrees`/`elevationDegrees`/`horizontalDistanceMeters`，箭头按真实 3D 方位沿屏幕安全椭圆指向模型，显示 8 扇区方位、距离与仰角；组件不拦截触摸，旧「左/右 + 度数」提示不得重新出现。
+
+## 共享物理空间（Space）
+- 服务端位于 `server/internal/space`，路由前缀 `/api/v1/space`：创建/加入/离开房间、两点评分校准、位姿 WS 广播（10Hz 节流）与成员互动转发；房间数据为内存态，空房 TTL 回收。
+- 坐标约定：**客户端上报本地 AR 世界位姿**，服务端持有每人的 local→room 相似变换并广播 room 坐标；客户端渲染远端替身时用 `SpaceMath.roomToLocal` 逆变换。禁止客户端先 `localToRoom` 再上报（会二次变换，替身与距离全部搬错）。
+- 校准：房主与访客在桌面依次轻触**同一对物理参照点**（相距 ≥15cm）；`calibrated` 仅在房主与至少一名访客都提交后为 true，`self.transform` 是本人 local→room 变换。未 `calibrated` 时服务端可能回退广播本地坐标，客户端**不得**渲染远端替身或显示精确距离。
+- 远端替身实现：`ui/components/RemoteAvatarLayer.kt` 用与本机模型同一套 world→screen 投影绘制全息替身、地面光环与名牌；**不要**为每个远端替身创建第二个 Filament `FigureScene`/Renderer——部分机型上多 SwapChain 的 `beginFrame` 会持续失败导致画面冻结在首帧。3D 多替身应在同一个 Filament 场景内加载多资产实现。
+- 互动：WebSocket `interact` 的 kind 白名单为 `wave` / `heart` / `greet` / `nod`，服务端转发给目标与发送者；客户端本地用 `ActionType.WAVE/BLUSH/BOW/NOD` 播放替身反馈。
+- 测试：服务端 `go test ./...`（`internal/space/hub_test.go`、`internal/test/space_test.go`）；Android `SpaceMathTest`、`SpaceModelsTest` 与 `SpatialDirectionIndicatorTest` 随 `:app:testDebugUnitTest` 一起跑。
 
 ## 语音合成（TTS）
 - 默认 `TTS_PROVIDER=edge`：使用微软 Edge 在线神经网络语音（免费、无需 key），Go 依赖 `github.com/wujunwei928/edge-tts-go` 固定在包含 Sec-MS-GEC v2 修复的主分支提交（旧 tag 的 v1 令牌会被服务端 403 拒绝，升级前先跑一次真实网络冒烟）。
