@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -44,6 +45,7 @@ import com.persona.ar.character.skeleton.SkeletonStance
 import com.persona.ar.data.model.ActionType
 import com.persona.ar.data.model.EmotionType
 import com.persona.ar.data.model.TouchPart
+import com.persona.ar.ui.components.SpatialDirectionIndicator
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -67,6 +69,10 @@ fun ARCoreOverlay(
     onDragEnd: () -> Unit = {},
     onTouchPart: (TouchPart, Float, Float) -> Unit,
     onFigureCaptureReady: (((() -> Bitmap?)) -> Unit)? = null,
+    /** 共享空间两点评分校准模式：单指轻触采集桌面参照点，不触发拖拽/触摸互动 */
+    calibrationMode: Boolean = false,
+    calibrationPoints: List<Pair<Float, Float>> = emptyList(),
+    onCalibrationTap: (Float, Float) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val infiniteTransition = rememberInfiniteTransition(label = "arPulse")
@@ -103,6 +109,8 @@ fun ARCoreOverlay(
     val latestOnDragTo by rememberUpdatedState(onDragTo)
     val latestOnDragEnd by rememberUpdatedState(onDragEnd)
     val latestOnTouchPart by rememberUpdatedState(onTouchPart)
+    val latestCalibrationMode by rememberUpdatedState(calibrationMode)
+    val latestOnCalibrationTap by rememberUpdatedState(onCalibrationTap)
 
     val activeModel = visualState.model
     val modelAssetPath = activeModel?.modelAsset?.ifBlank { "models/hoshino/figure.glb" }
@@ -134,7 +142,7 @@ fun ARCoreOverlay(
                                 isDraggingModel = false
                                 latestOnDragEnd()
                             }
-                            if (latestIsAnchored) {
+                            if (latestIsAnchored && !latestCalibrationMode) {
                                 isTransforming = true
                                 val zoom = event.calculateZoom()
                                 val rot = event.calculateRotation()
@@ -148,7 +156,7 @@ fun ARCoreOverlay(
                         } else if (pressed.size == 1 && !isTransforming && !hadMultiTouch) {
                             val change = pressed.first()
                             lastSinglePos = change.position
-                            if (latestIsAnchored) {
+                            if (latestIsAnchored && !latestCalibrationMode) {
                                 val dist = (change.position - downPos).getDistance()
                                 if (!isDraggingModel && dist > touchSlop) {
                                     isDraggingModel = true
@@ -171,7 +179,9 @@ fun ARCoreOverlay(
                         if (totalMove <= touchSlop * 1.4f && durationMs < 450L) {
                             val nx = (lastSinglePos.x / w).coerceIn(0f, 1f)
                             val ny = (lastSinglePos.y / h).coerceIn(0f, 1f)
-                            if (!latestIsAnchored) {
+                            if (latestCalibrationMode) {
+                                latestOnCalibrationTap(nx, ny)
+                            } else if (!latestIsAnchored) {
                                 latestOnTapPlace(nx, ny)
                             } else {
                                 pickPartRequester?.invoke(lastSinglePos.x.toInt(), lastSinglePos.y.toInt()) { part ->
@@ -189,6 +199,40 @@ fun ARCoreOverlay(
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
+
+            // 共享空间两点评分校准：显示已采集的 A/B 桌面参照点与连线，便于与对方对齐同一对物理点
+            if (calibrationMode) {
+                val markerColors = listOf(Color(0xFF00E5FF), Color(0xFFFF5277))
+                val labels = listOf("A", "B")
+                val textPaint = android.graphics.Paint().apply {
+                    isAntiAlias = true
+                    color = android.graphics.Color.WHITE
+                    textSize = 30f
+                    typeface = android.graphics.Typeface.DEFAULT_BOLD
+                    textAlign = android.graphics.Paint.Align.CENTER
+                    setShadowLayer(4f, 0f, 1f, android.graphics.Color.BLACK)
+                }
+                for (i in calibrationPoints.indices) {
+                    val p = calibrationPoints[i]
+                    val cx = w * p.first
+                    val cy = h * p.second
+                    val color = markerColors[i % markerColors.size]
+                    drawCircle(color = color.copy(alpha = 0.22f), radius = 26f, center = Offset(cx, cy))
+                    drawCircle(color = color, radius = 16f, center = Offset(cx, cy), style = Stroke(width = 2.2f))
+                    drawCircle(color = Color.White, radius = 3.5f, center = Offset(cx, cy))
+                    drawContext.canvas.nativeCanvas.drawText(labels.getOrElse(i) { "?" }, cx, cy - 34f, textPaint)
+                }
+                if (calibrationPoints.size >= 2) {
+                    val a = calibrationPoints[0]
+                    val b = calibrationPoints[1]
+                    drawLine(
+                        color = Color(0xAAFFFFFF),
+                        start = Offset(w * a.first, h * a.second),
+                        end = Offset(w * b.first, h * b.second),
+                        strokeWidth = 2f
+                    )
+                }
+            }
 
             if (!spatialAnchor.isAnchored) {
                 // 未放置时：显示简洁契约定位准心
@@ -375,7 +419,17 @@ fun ARCoreOverlay(
                 .padding(top = 110.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            when (trackingStatus) {
+            if (calibrationMode) {
+                ARGuidePill(
+                    icon = Icons.Filled.CenterFocusStrong,
+                    text = when (calibrationPoints.size) {
+                        0 -> "轻触桌面上放置的两个参照点之一（A）"
+                        1 -> "再轻触另一个参照点 B（与 A 相距至少 15cm）"
+                        else -> "校准点已提交，等待房间内其他伙伴..."
+                    },
+                    bgColor = Color(0xE6281C38)
+                )
+            } else when (trackingStatus) {
                 ARTrackingStatus.INITIALIZING -> {
                     ARGuidePill(
                         icon = Icons.Filled.NearMe,
@@ -408,44 +462,13 @@ fun ARCoreOverlay(
             }
         }
 
-        // 4. 出画寻回方位雷达指示器
-        AnimatedVisibility(
-            visible = spatialAnchor.isAnchored && !spatialAnchor.isInView,
-            enter = fadeIn(),
-            exit = fadeOut()
-        ) {
-            val delta = spatialAnchor.azimuthDeltaDegrees
-            val isLeft = delta < 0
-            val absDeg = kotlin.math.abs(delta).toInt()
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 16.dp),
-                contentAlignment = if (isLeft) Alignment.CenterStart else Alignment.CenterEnd
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = Color(0xD92A1A40),
-                    border = BorderStroke(1.2.dp, Color(0xFFB388FF)),
-                    shadowElevation = 8.dp
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = if (absDeg > 110) "$partnerName 在身后"
-                            else if (isLeft) "$partnerName 在左侧 ${absDeg}°"
-                            else "$partnerName 在右侧 ${absDeg}°",
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-                }
-            }
-        }
+        // 4. 出画精确方位箭头：真实 3D 方位角 + 仰角 + 距离，沿屏幕安全椭圆指向模型实际方向
+        SpatialDirectionIndicator(
+            visible = spatialAnchor.isAnchored && spatialAnchor.isWorldAnchored && !spatialAnchor.isInView,
+            partnerName = partnerName,
+            anchor = spatialAnchor,
+            modifier = Modifier.fillMaxSize()
+        )
     }
 }
 

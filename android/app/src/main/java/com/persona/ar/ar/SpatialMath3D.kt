@@ -386,6 +386,40 @@ object SpatialMath3D {
     }
 
     /**
+     * 把屏幕归一化坐标反投影到已知水平支撑平面 Y = planeY，得到该像素在物理桌面上的 3D 世界坐标。
+     * 用于锚定瞬间把稀疏光流特征点转成固定 3D 地标（后续每帧用它们解算相机真实位置）。
+     *
+     * 射线接近水平或指向上方时无法与桌面相交，返回 false（该特征点不作为地标）。
+     */
+    fun backProjectScreenToPlane(
+        screenX: Float,
+        screenY: Float,
+        verticalFovDeg: Float,
+        aspect: Float,
+        camPosX: Float,
+        camPosY: Float,
+        camPosZ: Float,
+        camRight: FloatArray,
+        camUp: FloatArray,
+        camForward: FloatArray,
+        planeY: Float,
+        outPoint: FloatArray
+    ): Boolean {
+        val ray = FloatArray(3)
+        screenToWorldRay(screenX, screenY, verticalFovDeg, aspect, camRight, camUp, camForward, ray)
+        val dirY = ray[1]
+        if (dirY > -0.06f) return false
+        val height = camPosY - planeY
+        if (height <= 0.04f) return false
+        val t = height / (-dirY)
+        if (t < 0.08f || t > 6.0f) return false
+        outPoint[0] = camPosX + ray[0] * t
+        outPoint[1] = planeY
+        outPoint[2] = camPosZ + ray[2] * t
+        return true
+    }
+
+    /**
      * 从 Camera2 `SENSOR_INFO_PHYSICAL_SIZE` 与焦距计算屏幕实际垂直视场角（度）。
      * 竖屏显示时，传感器长边对应竖直方向（或结合像素宽高与 FILL_CENTER 裁剪）。
      */

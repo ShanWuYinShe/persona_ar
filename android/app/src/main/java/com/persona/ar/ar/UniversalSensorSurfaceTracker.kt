@@ -88,6 +88,18 @@ class UniversalSensorSurfaceTracker(context: Context) : SensorEventListener {
     private var dragGrabOffsetX = 0f
     private var dragGrabOffsetZ = 0f
 
+    // 桌面平面 3D 地标（由关键帧特征反投影得到，按特征槽位索引；换帧时整组重建）
+    private val MAX_LANDMARKS = 16
+    private val landmarkX = FloatArray(MAX_LANDMARKS * 3)
+    private val landmarkValid = BooleanArray(MAX_LANDMARKS)
+    private var landmarkKeyframeId = -1
+    private var landmarkCount = 0
+    private var lastVisualSolveNanos = 0L
+    private val tmpLandmark = FloatArray(3)
+    private val tmpLandmarkPoints = FloatArray(MAX_LANDMARKS * 3)
+    private val tmpObsX = FloatArray(MAX_LANDMARKS)
+    private val tmpObsY = FloatArray(MAX_LANDMARKS)
+
     // 真实相机内参 (由 CameraXView 实时注入)
     private var verticalFovDegrees = 62f
     private var viewportAspect = 1080f / 2340f
@@ -192,10 +204,16 @@ class UniversalSensorSurfaceTracker(context: Context) : SensorEventListener {
 
         // 相机位置平滑追随目标轨道位置（消除 30Hz 视觉帧与 200Hz IMU 间的微锯齿）
         if (hasAnchorPose && !isDragging) {
-            val posLerp = 0.25f
-            camPos[0] += (targetCamPos[0] - camPos[0]) * posLerp
-            camPos[1] += (targetCamPos[1] - camPos[1]) * posLerp
-            camPos[2] += (targetCamPos[2] - camPos[2]) * posLerp
+            // 1.5mm 死区：解算噪声不推着画面抖，真实移动仍然跟随
+            val ddx = targetCamPos[0] - camPos[0]
+            val ddy = targetCamPos[1] - camPos[1]
+            val ddz = targetCamPos[2] - camPos[2]
+            if (ddx * ddx + ddy * ddy + ddz * ddz > 2.25e-6f) {
+                val posLerp = 0.25f
+                camPos[0] += ddx * posLerp
+                camPos[1] += ddy * posLerp
+                camPos[2] += ddz * posLerp
+            }
         }
 
         val currentAnchor = _spatialAnchor.value
@@ -243,101 +261,239 @@ class UniversalSensorSurfaceTracker(context: Context) : SensorEventListener {
                 return
             }
 
-            // 评估 IMU 旋转与视觉锚点投影变化，避免手机静止时被亚像素噪声推走
-            val basisRotChanged = if (!hasAcceptedVisualBasis) {
-                true
-            } else {
-                val dotFwd = basisForward[0] * lastAcceptedBasisForward[0] +
-                    basisForward[1] * lastAcceptedBasisForward[1] +
-                    basisForward[2] * lastAcceptedBasisForward[2]
-                val dotUp = basisUp[0] * lastAcceptedBasisUp[0] +
-                    basisUp[1] * lastAcceptedBasisUp[1] +
-                    basisUp[2] * lastAcceptedBasisUp[2]
-                dotFwd < 0.99997f || dotUp < 0.99997f
+            // 没有特征明细（旧调用/纯锚点观测）时保留旧射线-尺度融合，保证兼容与兜底
+            if (obs.features.size < 3) {
+                applyRayScaleFusionLocked(obs, basisRight, basisUp, basisForward)
+                return
             }
 
-            SpatialMath3D.projectWorldToScreen(
-                wx = worldAnchorX,
-                wy = worldAnchorY,
-                wz = worldAnchorZ,
+            // 关键帧切换时：用切换瞬间的相机位姿把关键帧特征反投影到桌面平面，得到固定世界 3D 地标
+            if (obs.keyframeId != landmarkKeyframeId) {
+                rebuildLandmarksLocked(obs, basisRight, basisUp, basisForward)
+            }
+
+            if (solvePlanarCameraLocked(obs, basisRight, basisUp, basisForward)) {
+                visualConfidence = obs.confidence
+                hasAcceptedVisualBasis = true
+                System.arraycopy(basisForward, 0, lastAcceptedBasisForward, 0, 3)
+                System.arraycopy(basisUp, 0, lastAcceptedBasisUp, 0, 3)
+                lastVisualSolveNanos = System.nanoTime()
+                return
+            }
+
+            // 地标几何退化（特征贴近地平线）时退回旧的射线-尺度融合；已有足够地标但解算被离群点拒绝时保持原位
+            if (landmarkCount < 3) {
+                applyRayScaleFusionLocked(obs, basisRight, basisUp, basisForward)
+            } else {
+                visualConfidence = (visualConfidence * 0.85f).coerceAtLeast(0f)
+            }
+        }
+    }
+
+    /**
+     * 关键帧切换时重建地面 3D 地标：关键帧图像点用当前相机位姿反投影到支撑平面 Y = planeY。
+     * 关键帧模板始终取自当前帧（初始化/换帧都在当前帧提取），因此当前位姿就是关键帧的拍摄位姿。
+     */
+    private fun rebuildLandmarksLocked(
+        obs: VisualAnchorObservation,
+        basisRight: FloatArray,
+        basisUp: FloatArray,
+        basisForward: FloatArray
+    ) {
+        landmarkKeyframeId = obs.keyframeId
+        landmarkValid.fill(false)
+        landmarkCount = 0
+        for (f in obs.features) {
+            if (f.index < 0 || f.index >= MAX_LANDMARKS) continue
+            val ok = SpatialMath3D.backProjectScreenToPlane(
+                screenX = f.keyNormX,
+                screenY = f.keyNormY,
+                verticalFovDeg = verticalFovDegrees,
+                aspect = viewportAspect,
                 camPosX = camPos[0],
                 camPosY = camPos[1],
                 camPosZ = camPos[2],
                 camRight = basisRight,
                 camUp = basisUp,
                 camForward = basisForward,
-                verticalFovDeg = verticalFovDegrees,
-                aspect = viewportAspect,
-                outScreen = tmpVisualProj
+                planeY = planeY,
+                outPoint = tmpLandmark
             )
-            val screenDelta = hypot(
-                (obs.trackedScreenX - tmpVisualProj[0]).toDouble(),
-                (obs.trackedScreenY - tmpVisualProj[1]).toDouble()
-            ).toFloat()
-
-            // 视觉尺度更新估计距离：优先使用关键帧绝对尺度比，并加入死区抑制噪声累加收缩
-            val hasSignificantScaleChange: Boolean
-            if (obs.keyframeId > 0) {
-                if (obs.keyframeId != activeVisualKeyframeId) {
-                    activeVisualKeyframeId = obs.keyframeId
-                    keyframeReferenceDistance = visualEstimatedDistance
-                }
-                val rawKeyScale = if (obs.inlierCount >= 4) obs.keyframeScaleRatio.coerceIn(0.75f, 1.35f) else 1f
-                hasSignificantScaleChange = abs(rawKeyScale - 1f) > 0.032f && obs.inlierCount >= 5
-                if (hasSignificantScaleChange) {
-                    val targetVisualDist = (keyframeReferenceDistance / rawKeyScale).coerceIn(0.24f, 2.20f)
-                    visualEstimatedDistance += (targetVisualDist - visualEstimatedDistance) * 0.25f
-                }
-            } else {
-                val rawStepScale = if (obs.inlierCount >= 4) obs.scaleRatio.coerceIn(0.95f, 1.05f) else 1f
-                hasSignificantScaleChange = abs(rawStepScale - 1f) > 0.025f
-                if (hasSignificantScaleChange) {
-                    visualEstimatedDistance = (visualEstimatedDistance / rawStepScale).coerceIn(0.24f, 2.20f)
-                }
-            }
-
-            if (!basisRotChanged && screenDelta < 0.015f && !hasSignificantScaleChange) {
-                visualConfidence = obs.confidence
-                return
-            }
-
-            // 构造此刻从相机指向视觉追踪桌面锚点的世界射线
-            SpatialMath3D.screenToWorldRay(
-                screenX = obs.trackedScreenX,
-                screenY = obs.trackedScreenY,
-                verticalFovDeg = verticalFovDegrees,
-                aspect = viewportAspect,
-                camRight = basisRight,
-                camUp = basisUp,
-                camForward = basisForward,
-                outDir = tmpRay
-            )
-
-            // 融合平面高度约束与尺度距离：俯视时遵循桌面平面交距，平视时无奇异点平稳衔接
-            val dirY = tmpRay[1]
-            val targetDist: Float
-            if (dirY < -0.22f && currentCamHeightAbovePlane > 0.14f) {
-                val planeDist = (currentCamHeightAbovePlane / (-dirY)).coerceIn(0.24f, 2.20f)
-                targetDist = planeDist * 0.68f + visualEstimatedDistance * 0.32f
-                // 仅在存在真实运动且内点充足时慢速适应机位高度变化，静止期锁死高度
-                if (obs.inlierCount >= 5 && (basisRotChanged || hasSignificantScaleChange)) {
-                    val observedH = visualEstimatedDistance * (-dirY)
-                    currentCamHeightAbovePlane = (currentCamHeightAbovePlane * 0.97f + observedH * 0.03f).coerceIn(0.14f, 1.50f)
-                }
-            } else {
-                targetDist = visualEstimatedDistance
-            }
-
-            // C_target = M - targetDist * d_world
-            targetCamPos[0] = worldAnchorX - targetDist * tmpRay[0]
-            targetCamPos[1] = max(worldAnchorY - targetDist * tmpRay[1], planeY + 0.06f)
-            targetCamPos[2] = worldAnchorZ - targetDist * tmpRay[2]
-
-            System.arraycopy(basisForward, 0, lastAcceptedBasisForward, 0, 3)
-            System.arraycopy(basisUp, 0, lastAcceptedBasisUp, 0, 3)
-            hasAcceptedVisualBasis = true
-            visualConfidence = obs.confidence
+            if (!ok) continue
+            landmarkX[f.index * 3] = tmpLandmark[0]
+            landmarkX[f.index * 3 + 1] = tmpLandmark[1]
+            landmarkX[f.index * 3 + 2] = tmpLandmark[2]
+            landmarkValid[f.index] = true
+            landmarkCount++
         }
+    }
+
+    /**
+     * 用当前关键帧的地标 + 本帧匹配点 + IMU 旋转基线性解算相机世界坐标。
+     * 解算结果直接由「本帧旋转 + 地标观测」决定，不做帧间位移递推，因此同一轨迹往返可复现。
+     */
+    private fun solvePlanarCameraLocked(
+        obs: VisualAnchorObservation,
+        basisRight: FloatArray,
+        basisUp: FloatArray,
+        basisForward: FloatArray
+    ): Boolean {
+        var n = 0
+        for (f in obs.features) {
+            if (f.index < 0 || f.index >= MAX_LANDMARKS || !landmarkValid[f.index]) continue
+            if (n >= MAX_LANDMARKS) break
+            tmpLandmarkPoints[n * 3] = landmarkX[f.index * 3]
+            tmpLandmarkPoints[n * 3 + 1] = landmarkX[f.index * 3 + 1]
+            tmpLandmarkPoints[n * 3 + 2] = landmarkX[f.index * 3 + 2]
+            tmpObsX[n] = f.obsNormX
+            tmpObsY[n] = f.obsNormY
+            n++
+        }
+        if (n < 3) return false
+
+        val result = PlanarPoseSolver.solveCameraPosition(
+            verticalFovDeg = verticalFovDegrees,
+            aspect = viewportAspect,
+            camRight = basisRight,
+            camUp = basisUp,
+            camForward = basisForward,
+            landmarks = tmpLandmarkPoints,
+            count = n,
+            obsX = tmpObsX,
+            obsY = tmpObsY,
+            priorX = camPos[0],
+            priorY = camPos[1],
+            priorZ = camPos[2]
+        )
+        if (!result.valid) return false
+        if (result.cameraY < planeY + 0.08f || result.cameraY > planeY + 1.80f) return false
+
+        val anchorDx = result.cameraX - worldAnchorX
+        val anchorDz = result.cameraZ - worldAnchorZ
+        val anchorHDist = hypot(anchorDx.toDouble(), anchorDz.toDouble()).toFloat()
+        if (anchorHDist < 0.18f || anchorHDist > 3.20f) return false
+
+        // 位移上限守卫：单帧解算不允许瞬移（长时间丢失后的重捕获允许较大步长）
+        val now = System.nanoTime()
+        if (lastVisualSolveNanos != 0L) {
+            val dt = ((now - lastVisualSolveNanos) / 1_000_000_000.0).toFloat().coerceIn(0.03f, 4.0f)
+            val maxStep = (0.28f + 2.6f * dt).coerceAtMost(2.4f)
+            val jump = sqrt(
+                (result.cameraX - targetCamPos[0]) * (result.cameraX - targetCamPos[0]) +
+                    (result.cameraY - targetCamPos[1]) * (result.cameraY - targetCamPos[1]) +
+                    (result.cameraZ - targetCamPos[2]) * (result.cameraZ - targetCamPos[2])
+            )
+            if (jump > maxStep) return false
+        }
+
+        targetCamPos[0] = result.cameraX
+        targetCamPos[1] = result.cameraY
+        targetCamPos[2] = result.cameraZ
+        currentCamHeightAbovePlane = (result.cameraY - planeY).coerceIn(0.10f, 1.80f)
+        val dx = worldAnchorX - result.cameraX
+        val dy = worldAnchorY - result.cameraY
+        val dz = worldAnchorZ - result.cameraZ
+        visualEstimatedDistance = sqrt(dx * dx + dy * dy + dz * dz).coerceIn(0.18f, 3.20f)
+        return true
+    }
+
+    /**
+     * 旧版单锚点射线-尺度融合：仅在关键帧地标不足 3 枚、无法进行平面多视几何解算时兜底。
+     */
+    private fun applyRayScaleFusionLocked(
+        obs: VisualAnchorObservation,
+        basisRight: FloatArray,
+        basisUp: FloatArray,
+        basisForward: FloatArray
+    ) {
+        val basisRotChanged = if (!hasAcceptedVisualBasis) {
+            true
+        } else {
+            val dotFwd = basisForward[0] * lastAcceptedBasisForward[0] +
+                basisForward[1] * lastAcceptedBasisForward[1] +
+                basisForward[2] * lastAcceptedBasisForward[2]
+            val dotUp = basisUp[0] * lastAcceptedBasisUp[0] +
+                basisUp[1] * lastAcceptedBasisUp[1] +
+                basisUp[2] * lastAcceptedBasisUp[2]
+            dotFwd < 0.99997f || dotUp < 0.99997f
+        }
+
+        SpatialMath3D.projectWorldToScreen(
+            wx = worldAnchorX,
+            wy = worldAnchorY,
+            wz = worldAnchorZ,
+            camPosX = camPos[0],
+            camPosY = camPos[1],
+            camPosZ = camPos[2],
+            camRight = basisRight,
+            camUp = basisUp,
+            camForward = basisForward,
+            verticalFovDeg = verticalFovDegrees,
+            aspect = viewportAspect,
+            outScreen = tmpVisualProj
+        )
+        val screenDelta = hypot(
+            (obs.trackedScreenX - tmpVisualProj[0]).toDouble(),
+            (obs.trackedScreenY - tmpVisualProj[1]).toDouble()
+        ).toFloat()
+
+        val hasSignificantScaleChange: Boolean
+        if (obs.keyframeId > 0) {
+            if (obs.keyframeId != activeVisualKeyframeId) {
+                activeVisualKeyframeId = obs.keyframeId
+                keyframeReferenceDistance = visualEstimatedDistance
+            }
+            val rawKeyScale = if (obs.inlierCount >= 4) obs.keyframeScaleRatio.coerceIn(0.75f, 1.35f) else 1f
+            hasSignificantScaleChange = abs(rawKeyScale - 1f) > 0.032f && obs.inlierCount >= 5
+            if (hasSignificantScaleChange) {
+                val targetVisualDist = (keyframeReferenceDistance / rawKeyScale).coerceIn(0.24f, 2.20f)
+                visualEstimatedDistance += (targetVisualDist - visualEstimatedDistance) * 0.25f
+            }
+        } else {
+            val rawStepScale = if (obs.inlierCount >= 4) obs.scaleRatio.coerceIn(0.95f, 1.05f) else 1f
+            hasSignificantScaleChange = abs(rawStepScale - 1f) > 0.025f
+            if (hasSignificantScaleChange) {
+                visualEstimatedDistance = (visualEstimatedDistance / rawStepScale).coerceIn(0.24f, 2.20f)
+            }
+        }
+
+        if (!basisRotChanged && screenDelta < 0.015f && !hasSignificantScaleChange) {
+            visualConfidence = obs.confidence
+            return
+        }
+
+        SpatialMath3D.screenToWorldRay(
+            screenX = obs.trackedScreenX,
+            screenY = obs.trackedScreenY,
+            verticalFovDeg = verticalFovDegrees,
+            aspect = viewportAspect,
+            camRight = basisRight,
+            camUp = basisUp,
+            camForward = basisForward,
+            outDir = tmpRay
+        )
+
+        val dirY = tmpRay[1]
+        val targetDist: Float
+        if (dirY < -0.22f && currentCamHeightAbovePlane > 0.14f) {
+            val planeDist = (currentCamHeightAbovePlane / (-dirY)).coerceIn(0.24f, 2.20f)
+            targetDist = planeDist * 0.68f + visualEstimatedDistance * 0.32f
+            if (obs.inlierCount >= 5 && (basisRotChanged || hasSignificantScaleChange)) {
+                val observedH = visualEstimatedDistance * (-dirY)
+                currentCamHeightAbovePlane = (currentCamHeightAbovePlane * 0.97f + observedH * 0.03f).coerceIn(0.14f, 1.50f)
+            }
+        } else {
+            targetDist = visualEstimatedDistance
+        }
+
+        targetCamPos[0] = worldAnchorX - targetDist * tmpRay[0]
+        targetCamPos[1] = max(worldAnchorY - targetDist * tmpRay[1], planeY + 0.06f)
+        targetCamPos[2] = worldAnchorZ - targetDist * tmpRay[2]
+
+        System.arraycopy(basisForward, 0, lastAcceptedBasisForward, 0, 3)
+        System.arraycopy(basisUp, 0, lastAcceptedBasisUp, 0, 3)
+        hasAcceptedVisualBasis = true
+        visualConfidence = obs.confidence
     }
 
     /**
@@ -365,6 +521,10 @@ class UniversalSensorSurfaceTracker(context: Context) : SensorEventListener {
             hasAnchorPose = true
             camPos[0] = 0f; camPos[1] = 0f; camPos[2] = 0f
             targetCamPos[0] = 0f; targetCamPos[1] = 0f; targetCamPos[2] = 0f
+            landmarkValid.fill(false)
+            landmarkKeyframeId = -1
+            landmarkCount = 0
+            lastVisualSolveNanos = 0L
             updateCurrentCameraBasisLocked()
 
             val initialDistance = 0.65f
@@ -419,12 +579,18 @@ class UniversalSensorSurfaceTracker(context: Context) : SensorEventListener {
                 cameraUpY = camUp[1],
                 cameraUpZ = camUp[2],
                 effectiveVerticalFovDegrees = verticalFovDegrees,
+                cameraAspect = viewportAspect,
                 hasWorldLightDir = true,
                 worldLightDirX = wlX / wlLen,
                 worldLightDirY = wlY / wlLen,
                 worldLightDirZ = wlZ / wlLen,
                 isInView = true,
                 azimuthDeltaDegrees = 0f,
+                bearingDegrees = 0f,
+                elevationDegrees = Math.toDegrees(
+                    atan2(tmpRay[1].toDouble(), hypot(tmpRay[0].toDouble(), tmpRay[2].toDouble()))
+                ).toFloat(),
+                horizontalDistanceMeters = (hypot(tmpRay[0].toDouble(), tmpRay[2].toDouble()) * initialDistance).toFloat(),
                 orbitRelativeYawDegrees = 0f,
                 distanceMeters = initialDistance,
                 cameraPitchDegrees = pitch,
@@ -536,6 +702,33 @@ class UniversalSensorSurfaceTracker(context: Context) : SensorEventListener {
         }
     }
 
+    /**
+     * 把屏幕轻触点投影到当前已知的支撑平面，返回世界坐标 (x, planeY, z)。
+     * 供共享空间「两点评分校准」采集同一物理桌面的两个参照点。
+     */
+    fun pointOnSupportPlane(screenX: Float, screenY: Float): FloatArray? {
+        synchronized(stateLock) {
+            if (!hasAnchorPose || !_spatialAnchor.value.isAnchored) return null
+            updateCurrentCameraBasisLocked()
+            val p = FloatArray(3)
+            val ok = SpatialMath3D.backProjectScreenToPlane(
+                screenX = screenX.coerceIn(0.02f, 0.98f),
+                screenY = screenY.coerceIn(0.02f, 0.98f),
+                verticalFovDeg = verticalFovDegrees,
+                aspect = viewportAspect,
+                camPosX = camPos[0],
+                camPosY = camPos[1],
+                camPosZ = camPos[2],
+                camRight = camRight,
+                camUp = camUp,
+                camForward = camForward,
+                planeY = planeY,
+                outPoint = p
+            )
+            return if (ok) p else null
+        }
+    }
+
     private fun emitProjectedStateLocked(base: ARSpatialAnchor) {
         val isInView = SpatialMath3D.projectWorldToScreen(
             wx = worldAnchorX,
@@ -558,6 +751,8 @@ class UniversalSensorSurfaceTracker(context: Context) : SensorEventListener {
         val dy = worldAnchorY - camPos[1]
         val dz = worldAnchorZ - camPos[2]
         val dist = sqrt(dx * dx + dy * dy + dz * dz).coerceIn(0.22f, 3.0f)
+        val horizontalDist = hypot(dx.toDouble(), dz.toDouble()).toFloat()
+        val elevationDeg = Math.toDegrees(atan2(dy.toDouble(), horizontalDist.toDouble())).toFloat()
 
         val azimuthDelta = SpatialMath3D.computeAzimuthDeltaDegrees(
             worldAnchorX, worldAnchorY, worldAnchorZ,
@@ -611,8 +806,12 @@ class UniversalSensorSurfaceTracker(context: Context) : SensorEventListener {
             cameraUpY = camUp[1],
             cameraUpZ = camUp[2],
             effectiveVerticalFovDegrees = verticalFovDegrees,
+            cameraAspect = viewportAspect,
             isInView = isInView,
             azimuthDeltaDegrees = azimuthDelta,
+            bearingDegrees = azimuthDelta,
+            elevationDegrees = elevationDeg,
+            horizontalDistanceMeters = horizontalDist,
             orbitRelativeYawDegrees = orbitRelYaw,
             visualTrackingConfidence = visualConfidence,
             cameraGazeOffsetX = gazeX,
@@ -731,6 +930,10 @@ class UniversalSensorSurfaceTracker(context: Context) : SensorEventListener {
             keyframeReferenceDistance = 0.65f
             activeVisualKeyframeId = -1
             hasAcceptedVisualBasis = false
+            landmarkValid.fill(false)
+            landmarkKeyframeId = -1
+            landmarkCount = 0
+            lastVisualSolveNanos = 0L
             camPos[0] = 0f; camPos[1] = 0f; camPos[2] = 0f
             targetCamPos[0] = 0f; targetCamPos[1] = 0f; targetCamPos[2] = 0f
             _spatialAnchor.value = ARSpatialAnchor(

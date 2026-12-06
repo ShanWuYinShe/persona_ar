@@ -1,6 +1,7 @@
 package com.persona.ar.ar
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
@@ -156,6 +157,45 @@ class SpatialMath3DTest {
         assertTrue(!hit[0].isNaN() && !hit[2].isNaN())
         val distXZ = kotlin.math.hypot(hit[0], hit[2])
         assertTrue("平视边缘距离应在合理范围内，实际 $distXZ", distXZ in 0.24f..2.61f)
+    }
+
+    @Test
+    fun `backProjectScreenToPlane recovers desk point and rejects horizon rays`() {
+        val vFov = 62f
+        val aspect = 0.5f
+        val pitch = Math.toRadians(35.0).toFloat()
+        val cp = cos(pitch)
+        val sp = sin(pitch)
+        val camRight = floatArrayOf(1f, 0f, 0f)
+        val camForward = floatArrayOf(0f, -sp, -cp)
+        val camUp = floatArrayOf(0f, cp, -sp)
+        val planeY = -0.35f
+        val world = floatArrayOf(0.12f, planeY, -0.62f)
+        val proj = FloatArray(3)
+        val visible = SpatialMath3D.projectWorldToScreen(
+            world[0], world[1], world[2],
+            0f, 0f, 0f, camRight, camUp, camForward, vFov, aspect, proj
+        )
+        assertTrue(visible)
+
+        val back = FloatArray(3)
+        val ok = SpatialMath3D.backProjectScreenToPlane(
+            proj[0], proj[1], vFov, aspect,
+            0f, 0f, 0f, camRight, camUp, camForward, planeY, back
+        )
+        assertTrue("桌面点应能反投影成功", ok)
+        assertEquals(world[0], back[0], 1e-3f)
+        assertEquals(planeY, back[1], 1e-4f)
+        assertEquals(world[2], back[2], 1e-3f)
+
+        // 水平相机看向地平线：射线无法与桌面相交，必须拒绝而不是返回无穷远
+        val horizonOk = SpatialMath3D.backProjectScreenToPlane(
+            0.5f, 0.5f, vFov, aspect,
+            0f, 0.2f, 0f,
+            floatArrayOf(1f, 0f, 0f), floatArrayOf(0f, 1f, 0f), floatArrayOf(0f, 0f, -1f),
+            planeY, back
+        )
+        assertFalse(horizonOk)
     }
 
     @Test

@@ -129,10 +129,18 @@ data class ARSpatialAnchor(
     val cameraUpZ: Float = 0f,
     /** 当前真实屏幕有效垂直视场角 (度) */
     val effectiveVerticalFovDegrees: Float = 62f,
+    /** 当前相机/视口宽高比（宽/高），远端替身屏幕投影与名牌定位使用 */
+    val cameraAspect: Float = 0.46f,
     /** 手办是否处于当前相机视锥体范围内 */
     val isInView: Boolean = true,
     /** 相对相机中心的水平方位偏角 (负=左侧，正=右侧，用于边缘寻回提示与回眸注视) */
     val azimuthDeltaDegrees: Float = 0f,
+    /** 精确 3D 水平方位角（度，负=左侧，正=右侧，-180..180；与 azimuthDeltaDegrees 同口径，供方位箭头使用） */
+    val bearingDegrees: Float = 0f,
+    /** 模型中心相对相机水平视线的仰角（度，正=高于视线，负=低于视线） */
+    val elevationDegrees: Float = 0f,
+    /** 相机到模型的水平投影距离（米） */
+    val horizontalDistanceMeters: Float = 0.65f,
     /** 绕模型观察时的相对轨道偏航角（度，用于角色在合理范围内侧目注视相机） */
     val orbitRelativeYawDegrees: Float = 0f
 )

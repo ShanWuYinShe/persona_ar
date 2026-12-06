@@ -1,0 +1,207 @@
+package com.persona.ar.ar
+
+import org.junit.Assert.*
+import org.junit.Test
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/**
+ * 平面地标位姿解算纯数学回归：
+ * 1. 已知相机位姿 + 桌面地标投影，解算必须还原相机位置；
+ * 2. 加入像素噪声/单个离群点仍稳定；
+ * 3. 沿同一轨迹走一圈回到起点，解算结果必须与起点一致（往返可复现）。
+ */
+class PlanarPoseSolverTest {
+
+    private val fov = 62f
+    private val aspect = 1080f / 2340f
+
+    private class Basis(val right: FloatArray, val up: FloatArray, val forward: FloatArray)
+
+    private fun lookAtBasis(cam: FloatArray, target: FloatArray): Basis {
+        var fx = target[0] - cam[0]
+        var fy = target[1] - cam[1]
+        var fz = target[2] - cam[2]
+        val fl = sqrt(fx * fx + fy * fy + fz * fz)
+        fx /= fl; fy /= fl; fz /= fl
+        // right = normalize(forward × worldUp)
+        var rx = fy * 0f - fz * 1f
+        var ry = fz * 0f - fx * 0f
+        var rz = fx * 1f - fy * 0f
+        val rl = sqrt(rx * rx + ry * ry + rz * rz)
+        rx /= rl; ry /= rl; rz /= rl
+        // up = right × forward
+        val ux = ry * fz - rz * fy
+        val uy = rz * fx - rx * fz
+        val uz = rx * fy - ry * fx
+        return Basis(floatArrayOf(rx, ry, rz), floatArrayOf(ux, uy, uz), floatArrayOf(fx, fy, fz))
+    }
+
+    private fun makeLandmarks(): FloatArray {
+        val pts = ArrayList<Float>()
+        // 桌面平面 y=0，模型脚底附近 3x3 网格
+        for (gx in -1..1) {
+            for (gz in -1..1) {
+                pts.add(gx * 0.14f)
+                pts.add(0f)
+                pts.add(gz * 0.14f)
+            }
+        }
+        return pts.toFloatArray()
+    }
+
+    private fun projectAll(
+        landmarks: FloatArray,
+        count: Int,
+        cam: FloatArray,
+        basis: Basis,
+        outX: FloatArray,
+        outY: FloatArray
+    ): Int {
+        var n = 0
+        val screen = FloatArray(3)
+        for (i in 0 until count) {
+            val visible = SpatialMath3D.projectWorldToScreen(
+                landmarks[i * 3], landmarks[i * 3 + 1], landmarks[i * 3 + 2],
+                cam[0], cam[1], cam[2], basis.right, basis.up, basis.forward, fov, aspect, screen
+            )
+            if (visible) {
+                outX[n] = screen[0]
+                outY[n] = screen[1]
+                n++
+            }
+        }
+        return n
+    }
+
+    @Test
+    fun `recovers known camera position from planar landmarks`() {
+        val landmarks = makeLandmarks()
+        val count = landmarks.size / 3
+        val cam = floatArrayOf(0.10f, 0.36f, 0.62f)
+        val basis = lookAtBasis(cam, floatArrayOf(0f, 0.02f, 0f))
+        val obsX = FloatArray(count)
+        val obsY = FloatArray(count)
+        val n = projectAll(landmarks, count, cam, basis, obsX, obsY)
+        assertEquals("全部地标应可见", count, n)
+
+        val result = PlanarPoseSolver.solveCameraPosition(
+            fov, aspect, basis.right, basis.up, basis.forward,
+            landmarks, count, obsX, obsY,
+            cam[0] + 0.08f, cam[1] - 0.05f, cam[2] + 0.06f
+        )
+        assertTrue("应成功解算", result.valid)
+        assertEquals(cam[0], result.cameraX, 0.012f)
+        assertEquals(cam[1], result.cameraY, 0.012f)
+        assertEquals(cam[2], result.cameraZ, 0.012f)
+    }
+
+    @Test
+    fun `ignores one outlier observation`() {
+        val landmarks = makeLandmarks()
+        val count = landmarks.size / 3
+        val cam = floatArrayOf(-0.08f, 0.33f, 0.58f)
+        val basis = lookAtBasis(cam, floatArrayOf(0.02f, 0.0f, 0f))
+        val obsX = FloatArray(count)
+        val obsY = FloatArray(count)
+        projectAll(landmarks, count, cam, basis, obsX, obsY)
+        // 第 4 个点被前景手掌污染，偏移 15% 屏幕
+        obsX[4] += 0.15f
+        obsY[4] += 0.10f
+
+        val result = PlanarPoseSolver.solveCameraPosition(
+            fov, aspect, basis.right, basis.up, basis.forward,
+            landmarks, count, obsX, obsY,
+            cam[0], cam[1], cam[2]
+        )
+        assertTrue("离群点不应使解算失败", result.valid)
+        assertEquals("应剔除 1 个离群点", count - 1, result.inlierCount)
+        assertEquals(cam[0], result.cameraX, 0.02f)
+        assertEquals(cam[1], result.cameraY, 0.02f)
+        assertEquals(cam[2], result.cameraZ, 0.02f)
+    }
+
+    @Test
+    fun `same trajectory returns to identical camera position`() {
+        val landmarks = makeLandmarks()
+        val count = landmarks.size / 3
+        val center = floatArrayOf(0f, 0.02f, 0f)
+        val radius = 0.55f
+        val height = 0.36f
+        val steps = 30
+
+        fun poseAt(step: Int): Pair<FloatArray, Basis> {
+            val t = step.toFloat() / steps
+            val angle = Math.toRadians((-55.0 + 110.0 * t)).toFloat()
+            val cam = floatArrayOf(
+                center[0] + radius * sin(angle),
+                height,
+                center[2] + radius * cos(angle)
+            )
+            return cam to lookAtBasis(cam, center)
+        }
+
+        fun solveAt(step: Int, prior: FloatArray): FloatArray {
+            val (cam, basis) = poseAt(step)
+            val visibleLandmarks = ArrayList<Float>(count * 3)
+            val visibleObsX = ArrayList<Float>(count)
+            val visibleObsY = ArrayList<Float>(count)
+            val screen = FloatArray(3)
+            for (i in 0 until count) {
+                val ok = SpatialMath3D.projectWorldToScreen(
+                    landmarks[i * 3], landmarks[i * 3 + 1], landmarks[i * 3 + 2],
+                    cam[0], cam[1], cam[2], basis.right, basis.up, basis.forward, fov, aspect, screen
+                )
+                if (!ok) continue
+                visibleLandmarks.add(landmarks[i * 3])
+                visibleLandmarks.add(landmarks[i * 3 + 1])
+                visibleLandmarks.add(landmarks[i * 3 + 2])
+                visibleObsX.add(screen[0])
+                visibleObsY.add(screen[1])
+            }
+            val n = visibleObsX.size
+            assertTrue(n >= 6)
+            val result = PlanarPoseSolver.solveCameraPosition(
+                fov, aspect, basis.right, basis.up, basis.forward,
+                visibleLandmarks.toFloatArray(), n,
+                visibleObsX.toFloatArray(), visibleObsY.toFloatArray(),
+                prior[0], prior[1], prior[2]
+            )
+            assertTrue(result.valid)
+            val pos = floatArrayOf(result.cameraX, result.cameraY, result.cameraZ)
+            val err = sqrt(
+                (pos[0] - cam[0]) * (pos[0] - cam[0]) +
+                    (pos[1] - cam[1]) * (pos[1] - cam[1]) +
+                    (pos[2] - cam[2]) * (pos[2] - cam[2])
+            )
+            assertTrue("step=$step 解算误差应小于 2cm，实际 $err", err < 0.02f)
+            return pos
+        }
+
+        var prior = poseAt(0).first
+        val start = solveAt(0, prior)
+        for (step in 1..steps) {
+            prior = solveAt(step, prior)
+        }
+        for (step in steps downTo 1) {
+            prior = solveAt(step, prior)
+        }
+        val returned = solveAt(0, prior)
+        assertEquals(start[0], returned[0], 1e-4f)
+        assertEquals(start[1], returned[1], 1e-4f)
+        assertEquals(start[2], returned[2], 1e-4f)
+    }
+
+    @Test
+    fun `rejects insufficient landmarks`() {
+        val result = PlanarPoseSolver.solveCameraPosition(
+            fov, aspect,
+            floatArrayOf(1f, 0f, 0f), floatArrayOf(0f, 1f, 0f), floatArrayOf(0f, 0f, -1f),
+            FloatArray(6), 2, FloatArray(2), FloatArray(2),
+            0f, 0.3f, 0f
+        )
+        assertFalse(result.valid)
+    }
+}

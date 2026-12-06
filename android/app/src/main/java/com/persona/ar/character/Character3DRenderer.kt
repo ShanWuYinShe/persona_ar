@@ -24,7 +24,10 @@ fun Character3DRenderer(
     onDragStart: (Float, Float) -> Unit = { _, _ -> },
     onDragTo: (Float, Float) -> Unit = { _, _ -> },
     onDragEnd: () -> Unit = {},
-    onFigureCaptureReady: (((() -> Bitmap?)) -> Unit)? = null
+    onFigureCaptureReady: (((() -> Bitmap?)) -> Unit)? = null,
+    calibrationMode: Boolean = false,
+    calibrationPoints: List<Pair<Float, Float>> = emptyList(),
+    onCalibrationTap: (Float, Float) -> Unit = { _, _ -> }
 ) {
     ARCoreOverlay(
         trackingStatus = trackingStatus,
@@ -38,6 +41,9 @@ fun Character3DRenderer(
         onDragEnd = onDragEnd,
         onTouchPart = onTouchPart,
         onFigureCaptureReady = onFigureCaptureReady,
+        calibrationMode = calibrationMode,
+        calibrationPoints = calibrationPoints,
+        onCalibrationTap = onCalibrationTap,
         modifier = modifier
     )
 }

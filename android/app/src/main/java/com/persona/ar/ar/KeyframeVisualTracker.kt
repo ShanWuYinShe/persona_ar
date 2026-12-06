@@ -210,7 +210,8 @@ internal class KeyframeVisualTracker(
                         inlierCount = fit.inliers,
                         isLost = false,
                         keyframeId = keyframeId,
-                        keyframeScaleRatio = outScale
+                        keyframeScaleRatio = outScale,
+                        features = buildFeatureObservations(fit.inlierIndices, gridH)
                     )
 
                     val outOfMarginCount = (0 until featureCount).count {
@@ -240,6 +241,24 @@ internal class KeyframeVisualTracker(
         copyBasis(currRight, currUp, currForward, prevRight, prevUp, prevForward)
         hasPrevImu = true
         return observation
+    }
+
+    /** 把 RANSAC 内点共识转换成归一化屏幕坐标的特征匹配列表，供上层反投影/位姿解算。 */
+    private fun buildFeatureObservations(inlierIndices: List<Int>, gridH: Int): List<VisualFeatureObservation> {
+        if (inlierIndices.isEmpty()) return emptyList()
+        val list = ArrayList<VisualFeatureObservation>(inlierIndices.size)
+        for (k in inlierIndices) {
+            list.add(
+                VisualFeatureObservation(
+                    index = k,
+                    keyNormX = keyX[k] / gridW,
+                    keyNormY = keyY[k] / gridH,
+                    obsNormX = obsX[k] / gridW,
+                    obsNormY = obsY[k] / gridH
+                )
+            )
+        }
+        return list
     }
 
     private fun lostObservation(gridH: Int): VisualAnchorObservation = VisualAnchorObservation(
@@ -513,7 +532,8 @@ internal class KeyframeVisualTracker(
         val anchorY: Float,
         val scaleRatio: Float,
         val inliers: Int,
-        val avgResidual: Float
+        val avgResidual: Float,
+        val inlierIndices: List<Int>
     )
 
     private fun fitSimilarityRansac(): SimilarityFit? {
@@ -596,7 +616,7 @@ internal class KeyframeVisualTracker(
         val newAx = finalFit[2] + finalFit[4] * apx - finalFit[5] * apy
         val newAy = finalFit[3] + finalFit[5] * apx + finalFit[4] * apy
 
-        return SimilarityFit(newAx, newAy, finalFit[6], consensus.size, avgRes)
+        return SimilarityFit(newAx, newAy, finalFit[6], consensus.size, avgRes, consensus)
     }
 
     private fun copyBasis(

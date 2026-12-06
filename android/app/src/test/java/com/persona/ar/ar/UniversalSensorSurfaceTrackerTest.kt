@@ -268,6 +268,203 @@ class UniversalSensorSurfaceTrackerTest {
     }
 
     @Test
+    fun `planar landmark solve returns to the same view along the same trajectory`() {
+        val tracker = UniversalSensorSurfaceTracker(fakeContext)
+        tracker.updateCameraIntrinsics(62f, 1080f / 2340f)
+        val p = Math.toRadians(35.0).toFloat()
+        val cp = kotlin.math.cos(p)
+        val sp = kotlin.math.sin(p)
+        val tiltedNorth = floatArrayOf(
+            1f, 0f, 0f,
+            0f, sp, -cp,
+            0f, cp, sp
+        )
+        repeat(40) { tracker.applyOrientationFilter(tiltedNorth, 0f, 35f, 0f) }
+        tracker.anchorToDesktop(0.5f, 0.65f)
+
+        val anchorState = tracker.spatialAnchor.value
+        val model = floatArrayOf(
+            anchorState.worldAnchorX,
+            anchorState.worldAnchorY,
+            anchorState.worldAnchorZ
+        )
+        val planeY = model[1]
+        val anchorCam = floatArrayOf(0f, 0f, 0f)
+        val anchorRight = floatArrayOf(anchorState.cameraRightX, anchorState.cameraRightY, anchorState.cameraRightZ)
+        val anchorUp = floatArrayOf(anchorState.cameraUpX, anchorState.cameraUpY, anchorState.cameraUpZ)
+        val anchorForward = floatArrayOf(anchorState.cameraForwardX, anchorState.cameraForwardY, anchorState.cameraForwardZ)
+        val fov = 62f
+        val aspect = 1080f / 2340f
+
+        fun project(
+            wx: Float, wy: Float, wz: Float,
+            camX: Float, camY: Float, camZ: Float,
+            right: FloatArray, up: FloatArray, forward: FloatArray,
+            out: FloatArray
+        ): Boolean = SpatialMath3D.projectWorldToScreen(
+            wx, wy, wz, camX, camY, camZ, right, up, forward, fov, aspect, out
+        )
+
+        // 1. 在锚定瞬间的视野内挑一组桌面地标（世界坐标固定）
+        val landmarkList = ArrayList<FloatArray>()
+        val keyScreenList = ArrayList<Pair<Float, Float>>()
+        val screen = FloatArray(3)
+        for (gx in -2..2) {
+            for (gz in -2..2) {
+                val wx = model[0] + gx * 0.11f
+                val wz = model[2] + gz * 0.11f
+                if (project(wx, planeY, wz, anchorCam[0], anchorCam[1], anchorCam[2], anchorRight, anchorUp, anchorForward, screen) &&
+                    screen[0] in 0.07f..0.93f && screen[1] in 0.10f..0.90f && screen[2] > 0.2f
+                ) {
+                    landmarkList.add(floatArrayOf(wx, planeY, wz))
+                    keyScreenList.add(screen[0] to screen[1])
+                    if (landmarkList.size >= 9) break
+                }
+            }
+            if (landmarkList.size >= 9) break
+        }
+        assertTrue("锚定视野内至少应有 5 个桌面地标，实际 ${landmarkList.size}", landmarkList.size >= 5)
+
+        val landmarks = Array(landmarkList.size) { landmarkList[it] }
+        val keyScreens = Array(keyScreenList.size) { keyScreenList[it] }
+
+        fun basisToEnu(right: FloatArray, up: FloatArray, forward: FloatArray): FloatArray {
+            fun inv(w: FloatArray) = floatArrayOf(w[0], -w[2], w[1])
+            val r = inv(right)
+            val u = inv(up)
+            val f = inv(forward)
+            return floatArrayOf(
+                r[0], u[0], -f[0],
+                r[1], u[1], -f[1],
+                r[2], u[2], -f[2]
+            )
+        }
+
+        fun lookAt(cam: FloatArray, target: FloatArray): Triple<FloatArray, FloatArray, FloatArray> {
+            var fx = target[0] - cam[0]
+            var fy = target[1] - cam[1]
+            var fz = target[2] - cam[2]
+            val fl = kotlin.math.sqrt(fx * fx + fy * fy + fz * fz)
+            fx /= fl; fy /= fl; fz /= fl
+            var rx = -fz
+            var ry = 0f
+            var rz = fx
+            val rl = kotlin.math.sqrt(rx * rx + ry * ry + rz * rz)
+            rx /= rl; ry /= rl; rz /= rl
+            val ux = ry * fz - rz * fy
+            val uy = rz * fx - rx * fz
+            val uz = rx * fy - ry * fx
+            return Triple(floatArrayOf(rx, ry, rz), floatArrayOf(ux, uy, uz), floatArrayOf(fx, fy, fz))
+        }
+
+        val radius = kotlin.math.hypot(anchorCam[0] - model[0], anchorCam[2] - model[2])
+        val camHeight = anchorCam[1] - planeY
+        val lookTarget = floatArrayOf(model[0], model[1] + 0.05f, model[2])
+
+        fun poseAtAngleDeg(angleDeg: Float): Pair<FloatArray, Triple<FloatArray, FloatArray, FloatArray>> {
+            val rad = Math.toRadians(angleDeg.toDouble()).toFloat()
+            val cam = floatArrayOf(
+                model[0] + radius * kotlin.math.sin(rad),
+                planeY + camHeight,
+                model[2] + radius * kotlin.math.cos(rad)
+            )
+            return cam to lookAt(cam, lookTarget)
+        }
+
+        fun feedPose(
+            angleDeg: Float,
+            cam: FloatArray,
+            basis: Triple<FloatArray, FloatArray, FloatArray>
+        ) {
+            val (right, up, forward) = basis
+            val features = ArrayList<VisualFeatureObservation>()
+            for (i in landmarks.indices) {
+                val ok = project(
+                    landmarks[i][0], landmarks[i][1], landmarks[i][2],
+                    cam[0], cam[1], cam[2], right, up, forward, screen
+                )
+                if (!ok || screen[0] !in 0.03f..0.97f || screen[1] !in 0.04f..0.96f) continue
+                features.add(
+                    VisualFeatureObservation(
+                        index = i,
+                        keyNormX = keyScreens[i].first,
+                        keyNormY = keyScreens[i].second,
+                        obsNormX = screen[0],
+                        obsNormY = screen[1]
+                    )
+                )
+            }
+            assertTrue("angle=$angleDeg 至少应有 4 个可见特征", features.size >= 4)
+            val anchorScreen = FloatArray(3)
+            project(model[0], model[1], model[2], cam[0], cam[1], cam[2], right, up, forward, anchorScreen)
+            val rot = basisToEnu(right, up, forward)
+            val pitchDeg = Math.toDegrees(kotlin.math.asin(-forward[1].toDouble())).toFloat()
+            repeat(14) { tracker.applyOrientationFilter(rot, angleDeg, pitchDeg, 0f) }
+            tracker.onVisualAnchorObserved(
+                VisualAnchorObservation(
+                    trackedScreenX = anchorScreen[0],
+                    trackedScreenY = anchorScreen[1],
+                    scaleRatio = 1f,
+                    confidence = 0.95f,
+                    inlierCount = features.size,
+                    isLost = false,
+                    keyframeId = 1,
+                    keyframeScaleRatio = 1f,
+                    features = features
+                ),
+                right, up, forward
+            )
+            repeat(14) { tracker.applyOrientationFilter(rot, angleDeg, pitchDeg, 0f) }
+        }
+
+        // 2. 首帧用锚定瞬间的真实基建立地标
+        feedPose(0f, anchorCam, Triple(anchorRight, anchorUp, anchorForward))
+        val startPos = tracker.spatialAnchor.value
+        assertEquals("首帧解算应回到锚定相机原点", 0f, startPos.cameraPosX, 0.02f)
+        assertEquals(0f, startPos.cameraPosY, 0.02f)
+        assertEquals(0f, startPos.cameraPosZ, 0.02f)
+
+        // 3. 先在同一轨迹的 0° 位姿建立基线（此时朝向与锚定瞬间不同，属正常视角变化）
+        val (baselineCam, baselineBasis) = poseAtAngleDeg(0f)
+        feedPose(0f, baselineCam, baselineBasis)
+        val baselineState = tracker.spatialAnchor.value
+
+        // 沿圆弧走到 -32° 再原路返回 0°
+        var maxErr = 0f
+        for (deg in -6 downTo -32 step 2) {
+            val (cam, basis) = poseAtAngleDeg(deg.toFloat())
+            feedPose(deg.toFloat(), cam, basis)
+            val state = tracker.spatialAnchor.value
+            val err = kotlin.math.sqrt(
+                (state.cameraPosX - cam[0]) * (state.cameraPosX - cam[0]) +
+                    (state.cameraPosY - cam[1]) * (state.cameraPosY - cam[1]) +
+                    (state.cameraPosZ - cam[2]) * (state.cameraPosZ - cam[2])
+            )
+            maxErr = kotlin.math.max(maxErr, err)
+            assertTrue("angle=$deg 相机位置解算误差应 < 0.06m，实际 $err", err < 0.06f)
+        }
+        for (deg in -30..0 step 2) {
+            val (cam, basis) = poseAtAngleDeg(deg.toFloat())
+            feedPose(deg.toFloat(), cam, basis)
+        }
+
+        // 4. 回到起点：相机位置与锚点投影都必须回到原处
+        val returned = tracker.spatialAnchor.value
+        val returnErr = kotlin.math.sqrt(
+            returned.cameraPosX * returned.cameraPosX +
+                returned.cameraPosY * returned.cameraPosY +
+                returned.cameraPosZ * returned.cameraPosZ
+        )
+        assertTrue("原路返回后相机应回到起点 3cm 内，实际 $returnErr", returnErr < 0.03f)
+        assertEquals("返回后相机应回到轨迹起点 X", baselineState.cameraPosX, returned.cameraPosX, 0.02f)
+        assertEquals("返回后相机应回到轨迹起点 Y", baselineState.cameraPosY, returned.cameraPosY, 0.02f)
+        assertEquals("返回后相机应回到轨迹起点 Z", baselineState.cameraPosZ, returned.cameraPosZ, 0.02f)
+        assertEquals("返回后模型脚底应回到轨迹起点的投影 X", baselineState.screenX, returned.screenX, 0.012f)
+        assertEquals("返回后模型脚底应回到轨迹起点的投影 Y", baselineState.screenY, returned.screenY, 0.012f)
+        assertTrue("往返解算最大误差应小于 6cm，实际 $maxErr", maxErr < 0.06f)
+    }
+
+    @Test
     fun `keyframeScaleRatio converges once without exponential compounding across repeated frames`() {
         val tracker = UniversalSensorSurfaceTracker(fakeContext)
         tracker.updateCameraIntrinsics(62f, 0.5f)

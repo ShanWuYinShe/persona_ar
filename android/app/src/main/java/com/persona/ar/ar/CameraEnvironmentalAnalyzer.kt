@@ -45,6 +45,18 @@ data class EnvironmentalOpticalProfile(
 )
 
 /**
+ * 单个特征点在「当前关键帧」与「当前帧」之间的匹配观测（归一化屏幕坐标）。
+ * 关键帧点用于反投影成世界 3D 地标，当前帧点用于解算相机位置。
+ */
+data class VisualFeatureObservation(
+    val index: Int,
+    val keyNormX: Float,
+    val keyNormY: Float,
+    val obsNormX: Float,
+    val obsNormY: Float
+)
+
+/**
  * 单帧视觉稀疏光流锚点追踪观测结果
  */
 data class VisualAnchorObservation(
@@ -55,7 +67,9 @@ data class VisualAnchorObservation(
     val inlierCount: Int,
     val isLost: Boolean,
     val keyframeId: Int = 0,
-    val keyframeScaleRatio: Float = scaleRatio
+    val keyframeScaleRatio: Float = scaleRatio,
+    /** 本帧参与 RANSAC 内点共识的特征点匹配（最多 9 个），供平面地标位姿解算使用 */
+    val features: List<VisualFeatureObservation> = emptyList()
 )
 
 /**
