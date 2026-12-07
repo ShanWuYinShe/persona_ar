@@ -42,10 +42,11 @@ class HuaweiAREngineSession(private val context: Context) {
     }
 
     private var session: ARSession? = null
-    private var anchor: ARAnchor? = null
+    @Volatile private var anchor: ARAnchor? = null
     private var lastFrame: ARFrame? = null
     @Volatile private var pendingPlacement: FloatArray? = null
     @Volatile private var dragWorld: FloatArray? = null
+    @Volatile private var pendingAnchorWorld: FloatArray? = null
     private var dragActive = false
     private var dragPlaneY = 0f
     @Volatile private var cameraTextureReady = false
@@ -54,6 +55,7 @@ class HuaweiAREngineSession(private val context: Context) {
     private var displayHeight = 1
     private var displayRotation = 0
     private var frameCount = 0L
+    private val dragLastScreen = FloatArray(2)
 
     private val _spatialAnchor = MutableStateFlow(
         ARSpatialAnchor(
@@ -120,6 +122,9 @@ class HuaweiAREngineSession(private val context: Context) {
     fun onDestroy() {
         runCatching { anchor?.detach() }
         anchor = null
+        pendingAnchorWorld = null
+        dragWorld = null
+        dragActive = false
         runCatching { session?.stop() }
         session = null
         cameraTextureReady = false
@@ -142,6 +147,7 @@ class HuaweiAREngineSession(private val context: Context) {
             if (geometryChanged) ar.setDisplayGeometry(displayRotation, displayWidth, displayHeight)
             val frame = ar.update()
             lastFrame = frame
+            frameCount++
             pendingPlacement?.let {
                 pendingPlacement = null
                 placeLocked(frame, it[0], it[1])
@@ -186,6 +192,8 @@ class HuaweiAREngineSession(private val context: Context) {
             fallbackDistance = 0.9f, outPoint = out
         )
         dragWorld = out
+        dragLastScreen[0] = screenX.coerceIn(0f, 1f)
+        dragLastScreen[1] = screenY.coerceIn(0f, 1f)
     }
 
     /** UI 线程调用：松手落锚，把桌面位置固定到 AR 会话，避免漂移。 */
@@ -195,20 +203,19 @@ class HuaweiAREngineSession(private val context: Context) {
         val world = dragWorld
         dragWorld = null
         if (world == null) return
-        val ar = session ?: return
-        runCatching {
-            val created = ar.createAnchor(ARPose.makeTranslation(world[0], world[1], world[2]))
-            if (created != null) {
-                runCatching { anchor?.detach() }
-                anchor = created
-                Log.i(TAG, "drag anchor created id=${created.id} world=(${world[0]},${world[1]},${world[2]})")
-            }
-        }.onFailure { Log.e(TAG, "drag anchor failed", it) }
+        // 先按视觉位置保留落点（不依赖 createAnchor(ARPose)：本机 3.0.0.11 会抛 ARResourceExhaustedException），
+        // 再在下一帧用 hitTest 命中水平平面创建真实锚点；无平面时模型停在落点，不回弹。
+        pendingAnchorWorld = world
+        pendingPlacement = floatArrayOf(dragLastScreen[0], dragLastScreen[1])
+        Log.i(TAG, "drag released world=(${world[0]},${world[1]},${world[2]})")
     }
 
     fun resetAnchor() {
         runCatching { anchor?.detach() }
         anchor = null
+        pendingAnchorWorld = null
+        dragWorld = null
+        dragActive = false
         _spatialAnchor.value = _spatialAnchor.value.copy(
             isAnchored = false,
             isWorldAnchored = false,
@@ -249,6 +256,7 @@ class HuaweiAREngineSession(private val context: Context) {
         }
         runCatching { anchor?.detach() }
         anchor = horizontal.createAnchor()
+        pendingAnchorWorld = null
         Log.i(TAG, "anchor created id=${anchor?.id} distance=${horizontal.distance}")
         publishLocked(frame)
     }
@@ -274,7 +282,7 @@ class HuaweiAREngineSession(private val context: Context) {
         }.getOrDefault(62f).coerceIn(35f, 88f)
 
         val anchorPose = anchor?.pose
-        val world = dragWorld ?: anchorPose?.translationOrZero() ?: run {
+        val world = dragWorld ?: pendingAnchorWorld ?: anchorPose?.translationOrZero() ?: run {
             floatArrayOf(camPos[0] + forward[0] * 0.65f, camPos[1] + forward[1] * 0.65f, camPos[2] + forward[2] * 0.65f)
         }
         val inView = runCatching {
@@ -305,9 +313,11 @@ class HuaweiAREngineSession(private val context: Context) {
         val planeLabel = planes.firstOrNull { p ->
             anchorPose != null && runCatching { p.isPoseInPolygon(anchorPose) }.getOrDefault(false)
         }?.label ?: planes.firstOrNull()?.label
+        // 待提交锚点期间模型已经按目标位置渲染，按“已放置”处理，避免回弹/闪烁。
+        val anchoredNow = anchor != null || pendingAnchorWorld != null
         val newStatus = when {
             camera.trackingState != com.huawei.hiar.ARTrackable.TrackingState.TRACKING -> ARTrackingStatus.TRACKING_LOST
-            anchor != null -> ARTrackingStatus.ANCHORED
+            anchoredNow -> ARTrackingStatus.ANCHORED
             planes.isNotEmpty() -> ARTrackingStatus.PLANE_DETECTED
             else -> ARTrackingStatus.SEARCHING_PLANE
         }
@@ -317,7 +327,7 @@ class HuaweiAREngineSession(private val context: Context) {
         _trackingStatus.value = newStatus
         _spatialAnchor.value = _spatialAnchor.value.copy(
             trackerType = ARTrackerType.HUAWEI_AR_ENGINE,
-            isAnchored = anchor != null,
+            isAnchored = anchoredNow,
             isWorldAnchored = anchor != null,
             worldAnchorX = world[0],
             worldAnchorY = world[1],
