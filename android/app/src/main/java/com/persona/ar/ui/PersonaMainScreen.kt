@@ -195,7 +195,7 @@ fun PersonaMainScreen(
                         fontWeight = FontWeight.Black
                     )
                     Text(
-                        text = "授予相机权限后，可将 ${shortPartnerName} 真实投射在桌面并与环境光影实时互动。",
+                        text = "授予相机权限后，可将 ${shortPartnerName} 真实投射在地面或桌面并与环境光影实时互动。",
                         color = Color(0xFF6B587B),
                         fontSize = 12.sp,
                         lineHeight = 18.sp
@@ -477,7 +477,7 @@ fun PersonaMainScreen(
                     )
                 }
 
-                // A. 实景视野多模态交互纽扣 (让二次元伴侣看懂眼前真实的桌面与物体)
+                // A. 实景视野多模态交互纽扣 (让二次元伴侣看懂眼前真实场景与物体)
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(3.dp)
@@ -502,7 +502,7 @@ fun PersonaMainScreen(
                         )
                     }
                     Text(
-                        text = "看桌面",
+                        text = "看实景",
                         color = Color.White,
                         fontSize = 9.sp,
                         fontWeight = FontWeight.Bold,

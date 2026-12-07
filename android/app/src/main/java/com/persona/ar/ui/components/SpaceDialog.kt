@@ -405,7 +405,7 @@ private fun SpaceCalibrationSection(
 ) {
     SpaceSection(title = "双人校准", icon = Icons.Filled.Check) {
         Text(
-            text = "在桌面上放置两个相距≥15cm 的固定参照点，先由房主依次轻触 A、B，再由其他人轻触相同两点。",
+            text = "在地面/桌面上放置两个相距≥15cm 的固定参照点，先由房主依次轻触 A、B，再由其他人轻触相同两点。",
             color = SpaceMuted,
             fontSize = 10.sp,
             lineHeight = 15.sp
@@ -475,7 +475,7 @@ private fun SpaceCalibrationSection(
 
 private fun calibrationStatusText(state: SpaceDialogState): String = when {
     state.calibrated -> "双方校准完成，已可精确同步位置与朝向"
-    state.calibrationStep == 1 -> "请轻触桌面上的 A 点（第一个固定参照点）"
+    state.calibrationStep == 1 -> "请轻触地面/桌面上的 A 点（第一个固定参照点）"
     state.calibrationStep == 2 -> "请再轻触 B 点（与 A 点相距至少 15cm）"
     state.waitingForPeer || state.calibrationStep == 3 -> "校准点已提交，等待对方轻触同一对参照点"
     state.selfCalibrated -> "校准点已提交，等待对方完成校准"

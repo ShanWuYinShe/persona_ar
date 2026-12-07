@@ -2089,7 +2089,7 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
             return
         }
         if (!_uiState.value.spatialAnchor.isAnchored) {
-            updateSpace { it.copy(errorText = "请先把伙伴放到桌面上，再采集校准点") }
+            updateSpace { it.copy(errorText = "请先把伙伴放到地面或桌面上，再采集校准点") }
             return
         }
         updateSpace {
@@ -2102,7 +2102,7 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
                 errorText = null
             )
         }
-        showSpaceToast("请在桌面上轻触参照点 A")
+        showSpaceToast("请在地面/桌面上轻触参照点 A")
     }
 
     /** AR 层两次校准点击入口：第一次记 A，第二次记 B 并提交双方对齐 */
@@ -2111,7 +2111,7 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
         if (space.calibrationStep != 1 && space.calibrationStep != 2) return
         val point = universalTracker.pointOnSupportPlane(normalizedX, normalizedY)
         if (point == null) {
-            showSpaceToast("这里看不到桌面，请稍微俯视桌面后再点")
+            showSpaceToast("这里看不到地面/桌面，请稍微俯视后再点")
             return
         }
         val screen = normalizedX to normalizedY

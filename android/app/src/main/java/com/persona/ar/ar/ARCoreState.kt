@@ -111,7 +111,7 @@ data class ARSpatialAnchor(
     val skeletonStance: SkeletonStance = SkeletonStance.STANDING,
     /** 是否已将角色锚定在现实平面 */
     val isAnchored: Boolean = false,
-    val planeTypeDescription: String = "桌面实景 6DoF 空间追踪",
+    val planeTypeDescription: String = "实景 6DoF 空间追踪",
     /** 真实 3D 物理世界坐标系下的锚点位置与 6DoF 相机位姿 */
     val isWorldAnchored: Boolean = false,
     val worldAnchorX: Float = 0f,
