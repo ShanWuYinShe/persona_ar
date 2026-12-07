@@ -242,7 +242,9 @@ class HuaweiAREngineSession(private val context: Context) {
         }
         if (horizontal == null) {
             // 没有水平向上平面时不落锚：接受任意命中会把模型锚到墙面或远处平面。
-            Log.i(TAG, "place miss: hits=${hitList.size} 无水平向上平面，保持原锚点")
+            val pointCount = runCatching { frame.pointCloud?.points?.remaining()?.div(3) }.getOrNull()
+            val planes = runCatching { session?.allPlanes?.size }.getOrNull()
+            Log.i(TAG, "place miss: hits=${hitList.size} planes=$planes pointCloud=$pointCount track=${frame.trackingState} 无水平向上平面")
             return
         }
         runCatching { anchor?.detach() }
@@ -308,6 +310,9 @@ class HuaweiAREngineSession(private val context: Context) {
             anchor != null -> ARTrackingStatus.ANCHORED
             planes.isNotEmpty() -> ARTrackingStatus.PLANE_DETECTED
             else -> ARTrackingStatus.SEARCHING_PLANE
+        }
+        if (newStatus != _trackingStatus.value) {
+            Log.i(TAG, "status ${_trackingStatus.value} -> $newStatus anchor=${anchor != null} camTrack=${camera.trackingState} planes=${planes.size}")
         }
         _trackingStatus.value = newStatus
         _spatialAnchor.value = _spatialAnchor.value.copy(
