@@ -108,6 +108,8 @@ class UniversalSensorSurfaceTracker(context: Context) : SensorEventListener {
     private val tmpRay = FloatArray(3)
     private val tmpHit = FloatArray(3)
     private val tmpProj = FloatArray(3)
+    private val tmpProjFoot = FloatArray(3)
+    private val tmpViewAngles = FloatArray(2)
     private val tmpVisualProj = FloatArray(3)
 
     fun start() {
@@ -558,6 +560,19 @@ class UniversalSensorSurfaceTracker(context: Context) : SensorEventListener {
             val wlZ = ldx * camRight[2] - 0.55f * camForward[2] + (-0.3f) * camUp[2]
             val wlLen = sqrt(wlX * wlX + wlY * wlY + wlZ * wlZ).coerceAtLeast(1e-4f)
 
+            val anchorAngles = FloatArray(2)
+            SpatialMath3D.computeViewDirectionAngles(
+                targetX = worldAnchorX,
+                targetY = worldAnchorY + SpatialMath3D.MODEL_CENTER_HEIGHT_METERS,
+                targetZ = worldAnchorZ,
+                camPosX = camPos[0],
+                camPosY = camPos[1],
+                camPosZ = camPos[2],
+                camRight = camRight,
+                camUp = camUp,
+                camForward = camForward,
+                outAngles = anchorAngles
+            )
             _spatialAnchor.value = cur.copy(
                 screenX = sx,
                 screenY = sy,
@@ -585,11 +600,9 @@ class UniversalSensorSurfaceTracker(context: Context) : SensorEventListener {
                 worldLightDirY = wlY / wlLen,
                 worldLightDirZ = wlZ / wlLen,
                 isInView = true,
-                azimuthDeltaDegrees = 0f,
-                bearingDegrees = 0f,
-                elevationDegrees = Math.toDegrees(
-                    atan2(tmpRay[1].toDouble(), hypot(tmpRay[0].toDouble(), tmpRay[2].toDouble()))
-                ).toFloat(),
+                azimuthDeltaDegrees = anchorAngles[0],
+                bearingDegrees = anchorAngles[0],
+                elevationDegrees = anchorAngles[1],
                 horizontalDistanceMeters = (hypot(tmpRay[0].toDouble(), tmpRay[2].toDouble()) * initialDistance).toFloat(),
                 orbitRelativeYawDegrees = 0f,
                 distanceMeters = initialDistance,
@@ -730,9 +743,12 @@ class UniversalSensorSurfaceTracker(context: Context) : SensorEventListener {
     }
 
     private fun emitProjectedStateLocked(base: ARSpatialAnchor) {
+        // 方向提示指向模型视觉中心（脚底上方 11cm），而不是只指向脚底锚点；
+        // 且方位/仰角都取当前相机视空间，手机俯仰时以画面中心为 0°。
+        val targetY = worldAnchorY + SpatialMath3D.MODEL_CENTER_HEIGHT_METERS
         val isInView = SpatialMath3D.projectWorldToScreen(
             wx = worldAnchorX,
-            wy = worldAnchorY,
+            wy = targetY,
             wz = worldAnchorZ,
             camPosX = camPos[0],
             camPosY = camPos[1],
@@ -744,20 +760,46 @@ class UniversalSensorSurfaceTracker(context: Context) : SensorEventListener {
             aspect = viewportAspect,
             outScreen = tmpProj
         )
-        val projX = tmpProj[0]
-        val projY = tmpProj[1]
+        // 屏幕锚点仍投影脚底，供地面 AO/对焦环使用
+        SpatialMath3D.projectWorldToScreen(
+            wx = worldAnchorX,
+            wy = worldAnchorY,
+            wz = worldAnchorZ,
+            camPosX = camPos[0],
+            camPosY = camPos[1],
+            camPosZ = camPos[2],
+            camRight = camRight,
+            camUp = camUp,
+            camForward = camForward,
+            verticalFovDeg = verticalFovDegrees,
+            aspect = viewportAspect,
+            outScreen = tmpProjFoot
+        )
+        val projX = tmpProjFoot[0]
+        val projY = tmpProjFoot[1]
 
         val dx = worldAnchorX - camPos[0]
-        val dy = worldAnchorY - camPos[1]
+        val dyCenter = targetY - camPos[1]
+        val dyFoot = worldAnchorY - camPos[1]
         val dz = worldAnchorZ - camPos[2]
-        val dist = sqrt(dx * dx + dy * dy + dz * dz).coerceIn(0.22f, 3.0f)
+        // 距离仍以脚底锚点口径计算，保持追踪稳定测试/距离文案不因模型高度变化跳变
+        val dist = sqrt(dx * dx + dyFoot * dyFoot + dz * dz).coerceIn(0.22f, 3.0f)
         val horizontalDist = hypot(dx.toDouble(), dz.toDouble()).toFloat()
-        val elevationDeg = Math.toDegrees(atan2(dy.toDouble(), horizontalDist.toDouble())).toFloat()
 
-        val azimuthDelta = SpatialMath3D.computeAzimuthDeltaDegrees(
-            worldAnchorX, worldAnchorY, worldAnchorZ,
-            camPos[0], camPos[1], camPos[2], camRight, camForward
+        SpatialMath3D.computeViewDirectionAngles(
+            targetX = worldAnchorX,
+            targetY = targetY,
+            targetZ = worldAnchorZ,
+            camPosX = camPos[0],
+            camPosY = camPos[1],
+            camPosZ = camPos[2],
+            camRight = camRight,
+            camUp = camUp,
+            camForward = camForward,
+            outAngles = tmpViewAngles
         )
+        val azimuthDelta = tmpViewAngles[0]
+        val elevationDeg = tmpViewAngles[1]
 
         // 计算相机绕模型公转时的相对水平角度（用于 360° 观察时眼神在合理范围内随动）
         val vx = camPos[0] - worldAnchorX
@@ -780,8 +822,8 @@ class UniversalSensorSurfaceTracker(context: Context) : SensorEventListener {
             else -> 1f - (absOrbit - 70f) / 35f
         }
         val safeZ = tmpProj[2].coerceAtLeast(0.12f)
-        val viewX = dx * camRight[0] + dy * camRight[1] + dz * camRight[2]
-        val viewY = dx * camUp[0] + dy * camUp[1] + dz * camUp[2]
+        val viewX = dx * camRight[0] + dyCenter * camRight[1] + dz * camRight[2]
+        val viewY = dx * camUp[0] + dyCenter * camUp[1] + dz * camUp[2]
         val gazeX = ((-viewX / safeZ) * 0.7f + (orbitRelYaw / 75f) * 0.55f).coerceIn(-1f, 1f) * gazeAtten
         val gazeY = (-viewY / safeZ).coerceIn(-1f, 1f) * gazeAtten
 

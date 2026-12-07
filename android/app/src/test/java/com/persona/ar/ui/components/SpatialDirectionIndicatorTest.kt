@@ -83,27 +83,27 @@ class SpatialDirectionIndicatorTest {
         assertEquals("基本平视", elevationHintLabel(3.9f))
         assertEquals("基本平视", elevationHintLabel(-3.9f))
         assertEquals("基本平视", elevationHintLabel(3.99f))
-        assertEquals("略高于视线 4°", elevationHintLabel(4f))
-        assertEquals("略低于视线 4°", elevationHintLabel(-4f))
+        assertEquals("略高于视线 4.0°", elevationHintLabel(4f))
+        assertEquals("略低于视线 4.0°", elevationHintLabel(-4f))
     }
 
     @Test
-    fun `仰角文案保留方向与就近整数角度`() {
-        assertEquals("略高于视线 12°", elevationHintLabel(12.4f))
-        assertEquals("略低于视线 13°", elevationHintLabel(-12.6f))
-        assertEquals("略高于视线 89°", elevationHintLabel(89f))
-        assertEquals("略低于视线 30°", elevationHintLabel(-30f))
+    fun `仰角文案保留方向与一位小数角度`() {
+        assertEquals("略高于视线 12.4°", elevationHintLabel(12.4f))
+        assertEquals("略低于视线 12.6°", elevationHintLabel(-12.6f))
+        assertEquals("略高于视线 89.0°", elevationHintLabel(89f))
+        assertEquals("略低于视线 30.0°", elevationHintLabel(-30f))
     }
 
     @Test
-    fun `方位总结为扇区词加就近整数角度`() {
-        assertEquals("右前方 37°", bearingSummary(37.4f))
-        assertEquals("左前方 38°", bearingSummary(-37.5f))
-        assertEquals("正前方 0°", bearingSummary(0f))
-        assertEquals("正后方 180°", bearingSummary(180f))
-        assertEquals("右前方 40°", bearingSummary(400f))
-        assertEquals("左侧 90°", bearingSummary(-89.6f))
-        assertEquals("右侧 90°", bearingSummary(90f))
+    fun `方位总结为扇区词加一位小数角度`() {
+        assertEquals("右前方 37.4°", bearingSummary(37.4f))
+        assertEquals("左前方 37.5°", bearingSummary(-37.5f))
+        assertEquals("正前方 0.0°", bearingSummary(0f))
+        assertEquals("正后方 180.0°", bearingSummary(180f))
+        assertEquals("右前方 40.0°", bearingSummary(400f))
+        assertEquals("左侧 89.6°", bearingSummary(-89.6f))
+        assertEquals("右侧 90.0°", bearingSummary(90f))
     }
 
     @Test
@@ -118,7 +118,7 @@ class SpatialDirectionIndicatorTest {
     @Test
     fun `无障碍文案包含伙伴名 方位 距离与仰角`() {
         assertEquals(
-            "星野 在你右前方约 37 度，距离 1.2 米，略低于视线 12°",
+            "星野 在你右前方约 37.4 度，距离 1.2 米，略低于视线 12.0°",
             spatialDirectionDescription(
                 partnerName = "星野",
                 bearingDegrees = 37.4f,
@@ -127,7 +127,7 @@ class SpatialDirectionIndicatorTest {
             )
         )
         assertEquals(
-            "小林 在你正前方约 0 度，距离 2.0 米，基本平视",
+            "小林 在你正前方约 0.0 度，距离 2.0 米，基本平视",
             spatialDirectionDescription(
                 partnerName = "小林",
                 bearingDegrees = 0f,
@@ -136,7 +136,7 @@ class SpatialDirectionIndicatorTest {
             )
         )
         assertEquals(
-            "阿澈 在你正后方约 180 度，距离 0.0 米，略高于视线 45°",
+            "阿澈 在你正后方约 180.0 度，距离 0.0 米，略高于视线 45.0°",
             spatialDirectionDescription(
                 partnerName = "阿澈",
                 bearingDegrees = -180f,

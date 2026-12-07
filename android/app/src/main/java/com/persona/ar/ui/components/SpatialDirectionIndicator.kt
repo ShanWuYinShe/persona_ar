@@ -233,16 +233,16 @@ internal fun bearingSectorLabel(deg: Float): String {
 internal fun elevationHintLabel(deg: Float): String {
     val safeDeg = if (deg.isNaN()) 0f else deg
     if (abs(safeDeg) < 4f) return "基本平视"
-    val magnitude = roundedAbsDegrees(safeDeg)
-    return if (safeDeg > 0f) "略高于视线 ${magnitude}°" else "略低于视线 ${magnitude}°"
+    return if (safeDeg > 0f) "略高于视线 ${formatAngleDegrees(safeDeg)}°" else "略低于视线 ${formatAngleDegrees(safeDeg)}°"
 }
 
 /**
- * 信息胶囊主行文案，例如「右前方 37°」：扇区词 + 就近整数绝对角度。
+ * 信息胶囊主行文案，例如「右前方 37.4°」：扇区词 + 一位小数绝对角度。
+ * 方位/仰角来自相机视空间，倾斜手机时角度实时跟随画面中心。
  */
 internal fun bearingSummary(deg: Float): String {
     val normalized = normalizeBearingDegrees(deg)
-    return "${bearingSectorLabel(normalized)} ${roundedAbsDegrees(normalized)}°"
+    return "${bearingSectorLabel(normalized)} ${formatAngleDegrees(normalized)}°"
 }
 
 /**
@@ -268,22 +268,21 @@ internal fun spatialDirectionDescription(
     distanceMeters: Float
 ): String {
     val normalized = normalizeBearingDegrees(bearingDegrees)
-    return "$partnerName 在你${bearingSectorLabel(normalized)}约 ${roundedAbsDegrees(normalized)} 度，" +
+    return "$partnerName 在你${bearingSectorLabel(normalized)}约 ${formatAngleDegrees(normalized)} 度，" +
         "距离 ${formatDistanceMeters(distanceMeters)} 米，${elevationHintLabel(elevationDegrees)}"
 }
 
-/** 就近取整的绝对角度（半度进位），NaN 与异常大值兜底为 0 / 上限值，保证文案永不出现 NaN。 */
-private fun roundedAbsDegrees(deg: Float): Int {
-    if (deg.isNaN()) return 0
-    val magnitude = abs(deg)
-    if (magnitude > 100000f) return 100000
-    return (magnitude + 0.5f).toInt()
+/** 一位小数的绝对角度，NaN 兜底 0，异常大值封顶，保证文案永不出现 NaN。 */
+private fun formatAngleDegrees(deg: Float): String {
+    if (deg.isNaN()) return "0.0"
+    val magnitude = abs(deg).coerceAtMost(100000f)
+    return String.format(Locale.US, "%.1f", magnitude)
 }
 
 /**
  * 箭头在屏幕上的落点与朝向（纯几何）：
  * - 水平分量 = sin(方位角)，|方位角| > 90°（目标在身后）时贴住左右边缘；
- * - 垂直分量 = -sin(仰角) × 1.35，仰角为正（高过视线）时箭头向上；
+ * - 垂直分量 = -sin(仰角)，仰角为视空间角度（正=画面中心上方），箭头严格跟随上/下；
  * - 归一化后投影到以屏幕中心为圆心、rx = w/2 - 56dp、ry = h/2 - 120dp 的椭圆边缘。
  */
 private data class SpatialArrowGeometry(
@@ -305,7 +304,7 @@ private fun computeSpatialArrowGeometry(
     val bearingRad = bearingDegrees * PI / 180.0
     val elevationRad = elevationDegrees * PI / 180.0
     var ux = if (abs(bearingDegrees) > 90f) sign(bearingDegrees) else sin(bearingRad).toFloat()
-    var uy = -sin(elevationRad).toFloat() * 1.35f
+    var uy = -sin(elevationRad).toFloat()
     val length = sqrt(ux * ux + uy * uy)
     if (length > 1e-4f) {
         ux /= length

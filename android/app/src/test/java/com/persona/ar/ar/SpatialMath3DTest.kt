@@ -199,6 +199,61 @@ class SpatialMath3DTest {
     }
 
     @Test
+    fun `view direction elevation is relative to camera center not world horizon`() {
+        // 相机向下俯 30°：世界水平前方 1m 的目标在画面中心上方 30°，而不是世界水平仰角 0°
+        val pitchDown = Math.toRadians(30.0)
+        val forward = floatArrayOf(0f, -sin(pitchDown).toFloat(), -cos(pitchDown).toFloat())
+        val up = floatArrayOf(0f, cos(pitchDown).toFloat(), -sin(pitchDown).toFloat())
+        val right = floatArrayOf(1f, 0f, 0f)
+        val out = FloatArray(2)
+
+        SpatialMath3D.computeViewDirectionAngles(
+            targetX = 0f, targetY = 0f, targetZ = -1f,
+            camPosX = 0f, camPosY = 0f, camPosZ = 0f,
+            camRight = right, camUp = up, camForward = forward,
+            outAngles = out
+        )
+        assertEquals(0f, out[0], 1e-3f)
+        assertEquals(30f, out[1], 1e-3f)
+
+        // 平视时正上方 45° 的目标：仰角 +45°，方位 0°
+        SpatialMath3D.computeViewDirectionAngles(
+            targetX = 0f, targetY = 1f, targetZ = -1f,
+            camPosX = 0f, camPosY = 0f, camPosZ = 0f,
+            camRight = floatArrayOf(1f, 0f, 0f),
+            camUp = floatArrayOf(0f, 1f, 0f),
+            camForward = floatArrayOf(0f, 0f, -1f),
+            outAngles = out
+        )
+        assertEquals(0f, out[0], 1e-3f)
+        assertEquals(45f, out[1], 1e-3f)
+
+        // 右侧 45° 的目标：方位 +45°，仰角 0°
+        SpatialMath3D.computeViewDirectionAngles(
+            targetX = 1f, targetY = 0f, targetZ = -1f,
+            camPosX = 0f, camPosY = 0f, camPosZ = 0f,
+            camRight = floatArrayOf(1f, 0f, 0f),
+            camUp = floatArrayOf(0f, 1f, 0f),
+            camForward = floatArrayOf(0f, 0f, -1f),
+            outAngles = out
+        )
+        assertEquals(45f, out[0], 1e-3f)
+        assertEquals(0f, out[1], 1e-3f)
+
+        // 正后方目标：方位 ±180°，仰角 0°
+        SpatialMath3D.computeViewDirectionAngles(
+            targetX = 0f, targetY = 0f, targetZ = 1f,
+            camPosX = 0f, camPosY = 0f, camPosZ = 0f,
+            camRight = floatArrayOf(1f, 0f, 0f),
+            camUp = floatArrayOf(0f, 1f, 0f),
+            camForward = floatArrayOf(0f, 0f, -1f),
+            outAngles = out
+        )
+        assertEquals(180f, abs(out[0]), 1e-3f)
+        assertEquals(0f, out[1], 1e-3f)
+    }
+
+    @Test
     fun `computeEffectiveVerticalFov returns realistic smartphone vertical fov`() {
         val fov = SpatialMath3D.computeEffectiveVerticalFov(
             sensorWidthMm = 6.4f,
