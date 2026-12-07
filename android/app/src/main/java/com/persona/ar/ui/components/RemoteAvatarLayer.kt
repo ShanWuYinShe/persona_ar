@@ -11,21 +11,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
-import androidx.compose.animation.core.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
@@ -36,8 +27,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.persona.ar.ar.ARSpatialAnchor
 import com.persona.ar.ar.SpatialMath3D
+import com.persona.ar.character.filament.MAX_REMOTE_FIGURES
+import com.persona.ar.character.filament.RemoteFigureSpec
 import com.persona.ar.character.skeleton.SkeletonStance
 import com.persona.ar.data.model.ActionType
+import com.persona.ar.data.model.PersonaModelManifest
 import com.persona.ar.data.space.SpaceMath
 import com.persona.ar.data.space.SpaceStance
 import com.persona.ar.data.space.SpaceTransform
@@ -47,17 +41,16 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
- * 附近其他用户的「现实替身」：
+ * 附近其他用户的「现实替身」纯数据：
  * - 房间坐标经本机 local→room 逆变换落回当前 AR 世界，脚点严格站在本机桌面平面上；
- * - 当前版本用 Compose Canvas 绘制全息替身（人物剪影 + 地面光晕 + 扫描线），
- *   与名牌共用同一套 world→screen 投影，保证「看到的位置」与「距离/方位」完全一致；
- * - 远端 3D GLB 多场景渲染在部分机型上 beginFrame 无法稳定呈现，先用全息替身保证共享世界可用，
- *   后续可在同一 Filament 场景内做多资产渲染升级。
+ * - world→screen 投影同时用于 3D 替身（FigureScene 同场景渲染）与名牌/地面环，保证位置一致；
+ * - 当前版本最多渲染 [MAX_REMOTE_FIGURES] 个 3D 替身，超出只保留最近的名牌/方位，控制老机型性能。
  */
 data class RemoteAvatarRenderUi(
     val id: String,
     val displayName: String,
     val personaId: String,
+    val manifest: PersonaModelManifest? = null,
     val worldX: Float,
     val worldY: Float,
     val worldZ: Float,
@@ -90,7 +83,7 @@ fun buildRemoteAvatarRenderList(
     anchor: ARSpatialAnchor,
     transform: SpaceTransform?,
     neighbors: List<SpaceNeighborUi>,
-    limit: Int = 2
+    limit: Int = MAX_REMOTE_FIGURES
 ): List<RemoteAvatarRenderUi> {
     if (!anchor.isAnchored || !anchor.isWorldAnchored) return emptyList()
     val t = transform?.takeIf { it.valid } ?: return emptyList()
@@ -159,157 +152,44 @@ fun buildRemoteAvatarRenderList(
         .toList()
 }
 
-/** 远端替身全息层：纯 Canvas 绘制，不创建额外 Filament 场景，也不会拦截触摸。 */
-@Composable
-fun RemoteAvatarHolograms(
+/**
+ * 将替身列表转成 FigureScene 的 3D 规格：按 persona 取对应 manifest 与 GLB 路径，
+ * 用版本+色板+资产路径组成 assetKey（变化时才重新加载/风格化，避免每帧重载）。
+ */
+fun buildRemoteFigureSpecs(
     avatars: List<RemoteAvatarRenderUi>,
-    modifier: Modifier = Modifier
-) {
-    if (avatars.isEmpty()) return
-    val transition = rememberInfiniteTransition(label = "remoteHologram")
-    val bob by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1700, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "remoteBob"
+    models: Map<String, PersonaModelManifest>,
+    limit: Int = MAX_REMOTE_FIGURES
+): List<RemoteFigureSpec> = avatars.take(limit).map { avatar ->
+    val manifest = models[avatar.personaId] ?: avatar.manifest
+    val path = manifest?.modelAsset?.ifBlank { "models/hoshino/figure.glb" }
+        ?: "models/hoshino/figure.glb"
+    val assetKey = listOf(
+        avatar.personaId,
+        manifest?.version ?: "0",
+        manifest?.hairColorHex ?: "",
+        manifest?.eyeColorHex ?: "",
+        manifest?.skirtColorHex ?: "",
+        manifest?.previewColorHex ?: "",
+        path
+    ).joinToString("|")
+    RemoteFigureSpec(
+        id = avatar.id,
+        assetKey = assetKey,
+        modelAssetPath = path,
+        manifest = manifest,
+        worldX = avatar.worldX,
+        worldY = avatar.worldY,
+        worldZ = avatar.worldZ,
+        yawDegrees = avatar.yawDegrees,
+        stance = avatar.stance,
+        action = avatar.action,
+        actionStartedAtNanos = avatar.actionStartedAtNanos,
+        inView = avatar.inView
     )
-    val scan by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(2600, easing = LinearEasing), RepeatMode.Restart),
-        label = "remoteScan"
-    )
-    Canvas(modifier = modifier.fillMaxSize()) {
-        avatars.filter { it.inView }.forEach { avatar ->
-            val cx = size.width * avatar.footNormX
-            val cy = size.height * avatar.footNormY
-            val height = (430f * (0.65f / avatar.distanceMeters)).coerceIn(90f, 380f)
-            val topY = cy - height * 0.96f - bob * 5f
-            drawRemoteHologram(
-                centerX = cx,
-                topY = topY,
-                height = height,
-                accent = personaAccent(avatar.personaId),
-                scan = scan
-            )
-        }
-    }
 }
 
-private fun personaAccent(personaId: String): Color = when (personaId) {
-    "luna" -> Color(0xFFDCE3FF)
-    "airi" -> Color(0xFFFFB3D9)
-    "cyber_k" -> Color(0xFF58F0FF)
-    else -> Color(0xFF9BE8FF)
-}
-
-private fun DrawScope.drawRemoteHologram(
-    centerX: Float,
-    topY: Float,
-    height: Float,
-    accent: Color,
-    scan: Float
-) {
-    val h = height
-    val headR = h * 0.095f
-    val headCy = topY + headR
-    val bodyTop = topY + headR * 1.9f
-    val bodyBottom = topY + h * 0.66f
-    val bodyHalfW = h * 0.115f
-    val footY = topY + h
-
-    // 脚下全息光圈：与真实世界脚点严格对齐
-    drawOval(
-        color = accent.copy(alpha = 0.16f),
-        topLeft = Offset(centerX - h * 0.22f, footY - h * 0.045f),
-        size = Size(h * 0.44f, h * 0.09f)
-    )
-    drawOval(
-        color = accent.copy(alpha = 0.80f),
-        topLeft = Offset(centerX - h * 0.20f, footY - h * 0.04f),
-        size = Size(h * 0.40f, h * 0.08f),
-        style = Stroke(width = 1.8f)
-    )
-
-    // 身体/裙摆
-    val bodyPath = Path().apply {
-        addRoundRect(
-            RoundRect(
-                rect = Rect(
-                    left = centerX - bodyHalfW,
-                    top = bodyTop,
-                    right = centerX + bodyHalfW,
-                    bottom = bodyBottom
-                ),
-                radiusX = bodyHalfW * 0.55f,
-                radiusY = bodyHalfW * 0.55f
-            )
-        )
-    }
-    drawPath(
-        path = bodyPath,
-        brush = Brush.verticalGradient(
-            colors = listOf(accent.copy(alpha = 0.72f), accent.copy(alpha = 0.38f)),
-            startY = bodyTop,
-            endY = bodyBottom
-        )
-    )
-
-    // 双腿
-    val legTop = bodyBottom - h * 0.02f
-    val legSpread = bodyHalfW * 0.55f
-    drawLine(accent.copy(alpha = 0.55f), Offset(centerX - legSpread, legTop), Offset(centerX - legSpread * 1.1f, footY), strokeWidth = h * 0.035f, cap = StrokeCap.Round)
-    drawLine(accent.copy(alpha = 0.55f), Offset(centerX + legSpread, legTop), Offset(centerX + legSpread * 1.1f, footY), strokeWidth = h * 0.035f, cap = StrokeCap.Round)
-
-    // 双臂（自然下垂略外展）
-    val shoulderY = bodyTop + h * 0.06f
-    drawLine(accent.copy(alpha = 0.62f), Offset(centerX - bodyHalfW, shoulderY), Offset(centerX - bodyHalfW * 1.9f, bodyTop + h * 0.31f), strokeWidth = h * 0.030f, cap = StrokeCap.Round)
-    drawLine(accent.copy(alpha = 0.62f), Offset(centerX + bodyHalfW, shoulderY), Offset(centerX + bodyHalfW * 1.9f, bodyTop + h * 0.31f), strokeWidth = h * 0.030f, cap = StrokeCap.Round)
-
-    // 头部与双马尾
-    drawCircle(
-        color = accent.copy(alpha = 0.88f),
-        radius = headR,
-        center = Offset(centerX, headCy)
-    )
-    drawCircle(
-        color = Color.White.copy(alpha = 0.28f),
-        radius = headR * 0.72f,
-        center = Offset(centerX - headR * 0.18f, headCy - headR * 0.22f)
-    )
-    val hairTop = headCy - headR * 0.95f
-    drawOval(
-        color = accent.copy(alpha = 0.75f),
-        topLeft = Offset(centerX - headR * 1.15f, hairTop),
-        size = Size(headR * 2.3f, headR * 1.45f)
-    )
-    drawOval(
-        color = accent.copy(alpha = 0.42f),
-        topLeft = Offset(centerX - headR * 2.0f, headCy - headR * 0.2f),
-        size = Size(headR * 0.75f, headR * 1.9f)
-    )
-    drawOval(
-        color = accent.copy(alpha = 0.42f),
-        topLeft = Offset(centerX + headR * 1.25f, headCy - headR * 0.2f),
-        size = Size(headR * 0.75f, headR * 1.9f)
-    )
-
-    // 全息扫描线（自上而下循环）
-    val scanY = topY + h * scan
-    if (scanY in topY..footY) {
-        drawLine(
-            color = Color.White.copy(alpha = 0.16f),
-            start = Offset(centerX - bodyHalfW * 1.9f, scanY),
-            end = Offset(centerX + bodyHalfW * 1.9f, scanY),
-            strokeWidth = 1.4f
-        )
-    }
-}
-
-/** 远端替身名牌层：纯展示 + 名牌可点，用于直接对替身发起互动。 */
+/** 远端替身名牌与地面光晕层：纯展示 + 名牌可点，用于直接对替身发起互动。 */
 @Composable
 fun RemoteAvatarTags(
     avatars: List<RemoteAvatarRenderUi>,
@@ -318,12 +198,31 @@ fun RemoteAvatarTags(
 ) {
     if (avatars.isEmpty()) return
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            avatars.filter { it.inView }.forEach { avatar ->
+                // Filament 视图的屏幕 X 与 SpatialMath3D 的投影符号相反；地面环跟随 3D 模型，取镜像坐标
+                val cx = size.width * (1f - avatar.footNormX)
+                val cy = size.height * avatar.footNormY
+                if (cx !in -size.width * 0.1f..size.width * 1.1f || cy !in 0f..size.height * 1.1f) return@forEach
+                val ringW = 54f
+                drawOval(
+                    color = SpaceCyan.copy(alpha = 0.55f),
+                    topLeft = Offset(cx - ringW, cy - ringW * 0.32f),
+                    size = Size(ringW * 2f, ringW * 0.64f),
+                    style = Stroke(width = 1.8f)
+                )
+                drawCircle(color = SpacePink.copy(alpha = 0.85f), radius = 2.6f, center = Offset(cx, cy))
+            }
+        }
+
         avatars.filter { it.inView }.forEach { avatar ->
             val tagWidth = 152.dp
             // 右侧有站姿/附近/看桌面/合影竖排操作栏，名牌安全区必须让出约 92dp，避免文字被按钮压住
             val rightRailSafe = 92.dp
             val maxX = (maxWidth - rightRailSafe - tagWidth / 2f).coerceAtLeast(tagWidth / 2f)
-            val rawX = maxWidth * avatar.headNormX
+            // 名牌对准 3D 模型的脚点/身体中线；headNormX 在相机有滚转时会把名牌甩到屏幕中央，
+            // 与同场景渲染的 3D 替身明显错位。
+            val rawX = maxWidth * (1f - avatar.footNormX)
             val x = rawX.coerceIn(tagWidth / 2f, maxX)
             val rawY = maxHeight * avatar.headNormY
             val y = rawY.coerceIn(118.dp, (maxHeight - 190.dp).coerceAtLeast(118.dp))

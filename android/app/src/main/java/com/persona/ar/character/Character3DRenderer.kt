@@ -6,6 +6,7 @@ import androidx.compose.ui.Modifier
 import com.persona.ar.ar.ARCoreOverlay
 import com.persona.ar.ar.ARSpatialAnchor
 import com.persona.ar.ar.ARTrackingStatus
+import com.persona.ar.character.filament.RemoteFigureSpec
 import com.persona.ar.data.model.TouchPart
 
 /**
@@ -27,7 +28,8 @@ fun Character3DRenderer(
     onFigureCaptureReady: (((() -> Bitmap?)) -> Unit)? = null,
     calibrationMode: Boolean = false,
     calibrationPoints: List<Pair<Float, Float>> = emptyList(),
-    onCalibrationTap: (Float, Float) -> Unit = { _, _ -> }
+    onCalibrationTap: (Float, Float) -> Unit = { _, _ -> },
+    remoteFigures: List<RemoteFigureSpec> = emptyList()
 ) {
     ARCoreOverlay(
         trackingStatus = trackingStatus,
@@ -44,6 +46,7 @@ fun Character3DRenderer(
         calibrationMode = calibrationMode,
         calibrationPoints = calibrationPoints,
         onCalibrationTap = onCalibrationTap,
+        remoteFigures = remoteFigures,
         modifier = modifier
     )
 }
