@@ -111,6 +111,7 @@ class HuaweiAREngineSession(private val context: Context) {
         runCatching {
             session?.resume()
             sessionResumed = true
+            Log.i(TAG, "session resumed by lifecycle")
         }.onFailure { Log.e(TAG, "resume failed", it) }
     }
 
