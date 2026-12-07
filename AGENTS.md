@@ -32,9 +32,11 @@
 - 服务端位于 `server/internal/space`，路由前缀 `/api/v1/space`：创建/加入/离开房间、两点评分校准、位姿 WS 广播（10Hz 节流）与成员互动转发；房间数据为内存态，空房 TTL 回收。
 - 坐标约定：**客户端上报本地 AR 世界位姿**，服务端持有每人的 local→room 相似变换并广播 room 坐标；客户端渲染远端替身时用 `SpaceMath.roomToLocal` 逆变换。禁止客户端先 `localToRoom` 再上报（会二次变换，替身与距离全部搬错）。
 - 校准：房主与访客在桌面依次轻触**同一对物理参照点**（相距 ≥15cm）；`calibrated` 仅在房主与至少一名访客都提交后为 true，`self.transform` 是本人 local→room 变换。未 `calibrated` 时服务端可能回退广播本地坐标，客户端**不得**渲染远端替身或显示精确距离。
-- 远端替身实现：`ui/components/RemoteAvatarLayer.kt` 用与本机模型同一套 world→screen 投影绘制全息替身、地面光环与名牌；**不要**为每个远端替身创建第二个 Filament `FigureScene`/Renderer——部分机型上多 SwapChain 的 `beginFrame` 会持续失败导致画面冻结在首帧。3D 多替身应在同一个 Filament 场景内加载多资产实现。
+- 远端替身实现：`FigureScene` 在唯一场景内维护最多 `MAX_REMOTE_FIGURES=2` 个 `RemoteFigureInstance`（独立 FilamentAsset / GltfRig / PoseSolver / FigureAnimator / ResourceLoader），共享 Renderer/SwapChain/相机/灯光/IBL；**禁止**为远端创建第二个 `FigureScene`/Renderer（多 SwapChain 在部分机型 `beginFrame` 持续失败、画面冻结首帧）。远端资产在 IO 线程读取/风格化/解析，主线程创建 Filament 资产；空闲 10Hz、动作 15Hz 更新骨骼，关闭表情 morph 与阴影投射，视野外 `scale=0` 参与剔除，离开房间立即释放资产与资源加载器。**不要**再退回 Canvas 全息替身。
+- 名牌/地面环坐标：Filament 视图的屏幕 X 与 `SpatialMath3D.projectWorldToScreen` 符号相反（同一远端模型实测渲染 x≈0.24、投影/未镜像名牌 x≈0.76）；名牌与地面环必须用 `1 - footNormX` 对齐同场景 3D 模型，不要直接用 head/foot 投影摆名牌。
+- 远端性能预算：完整 GLB 的 PBR 纹理会带来约 175MB/替身 Graphics 显存；YAL-AL50 实测 0→2 个替身 `dumpsys gfxinfo` 50th 38→40ms、`dumpsys meminfo` Graphics 390→740MB。超过 2 个或需要更高画质时，应先做远端专用低模/无纹理 LOD 或资产实例化复用，不能直接叠加完整 GLB。
 - 互动：WebSocket `interact` 的 kind 白名单为 `wave` / `heart` / `greet` / `nod`，服务端转发给目标与发送者；客户端本地用 `ActionType.WAVE/BLUSH/BOW/NOD` 播放替身反馈。
-- 测试：服务端 `go test ./...`（`internal/space/hub_test.go`、`internal/test/space_test.go`）；Android `SpaceMathTest`、`SpaceModelsTest` 与 `SpatialDirectionIndicatorTest` 随 `:app:testDebugUnitTest` 一起跑。
+- 测试：服务端 `go test ./...`（`internal/space/hub_test.go`、`internal/test/space_test.go`）；Android `SpaceMathTest`、`SpaceModelsTest`、`SpatialDirectionIndicatorTest`、`RemoteAvatarSpecTest` 随 `:app:testDebugUnitTest` 一起跑。
 
 ## 语音合成（TTS）
 - 默认 `TTS_PROVIDER=edge`：使用微软 Edge 在线神经网络语音（免费、无需 key），Go 依赖 `github.com/wujunwei928/edge-tts-go` 固定在包含 Sec-MS-GEC v2 修复的主分支提交（旧 tag 的 v1 令牌会被服务端 403 拒绝，升级前先跑一次真实网络冒烟）。
