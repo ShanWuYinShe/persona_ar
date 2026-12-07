@@ -41,7 +41,7 @@
 - **同处一室**：创建或输入 6 位空间码进入同一共享空间；房主与其他成员在桌面上依次轻触同一对物理参照点（相距 ≥15cm）完成两点评分校准，服务端据此解算每台设备的「本地 AR 世界 → 房间坐标」相似变换。
 - **发现附近的人**：校准后，附近成员以真实 3D GLB 替身出现在其真实方位，与本机手办共享同一个 Filament 场景/相机/灯光/IBL，拥有独立骨骼与低频待机/动作；名牌显示实时距离与 8 扇区方位，成员位姿约 2.4Hz 同步并随走动实时更新。
 - **与替身互动**：轻触附近替身名牌可挥手、比心或打招呼，服务端把互动事件转发给目标用户；目标端会看到替身的动作反馈与浮空提示。
-- **3D 替身性能边界**：同一 Filament 场景内最多加载 2 个远端替身（`MAX_REMOTE_FIGURES`），共享唯一 Renderer/SwapChain；远端骨骼空闲 10Hz、动作 15Hz 更新，关闭表情 morph 与阴影投射，离开视野即缩到 0 参与剔除，离开房间立即释放资产。Android 端实测（YAL-AL50 / Android 10 / 1080×2340，`dumpsys gfxinfo` + `dumpsys meminfo`）：0 个替身 50th 38ms / Graphics 390MB，2 个替身 50th 40ms / Graphics 740MB；帧时间增加约 2ms，主要成本是远端 GLB 的 PBR 纹理显存。更高画质/更多替身的下一步是生成远端专用低模/无纹理 LOD，而不是继续叠加完整 GLB。
+- **3D 替身性能边界**：同一 Filament 场景内最多加载 2 个远端替身（`MAX_REMOTE_FIGURES`），共享唯一 Renderer/SwapChain。所有远端共用一份基础 GLB（`RemoteFigureGroup` 用 gltfio instanced asset 创建 2 个实例），按 persona 只覆盖发色/瞳色/服装等 5 张 256px 关键贴图与 `baseColorFactor`；本机手办仍使用自己的资产。远端骨骼空闲 10Hz、动作 15Hz 更新，关闭表情 morph 与阴影投射，离开视野即缩到 0 参与剔除，离开房间释放共享资产。Android 端实测（YAL-AL50 / Android 10 / 1080×2340，`dumpsys gfxinfo` + `dumpsys meminfo`）：旧「每替身完整 GLB」2 个替身 50th 40ms / Graphics 740MB；新「单 GLB + 实例覆盖」2 个替身 50th 46ms / Graphics 602MB，显存降低约 138MB，帧时间增加约 6ms（实例化 + 每实例材质覆盖的代价）。更高画质/更多替身的下一步是远端专用低模/无纹理 LOD，而不是继续叠加完整 GLB。
 
 ---
 

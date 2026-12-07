@@ -96,21 +96,31 @@ fun FilamentFigureView(
         model?.let { scene.installAsset(it) }
     }
 
-    // 附近替身的 3D 资产按需加载：只在当前帧的 id/assetKey 集合变化时触发，不在每帧重载。
-    // 解析 GLB/String 在 IO 线程，创建 Filament 资产/挂场景在主线程；最多加载 MAX_REMOTE_FIGURES 个。
+    // 附近替身复用本机手办同一份 FilamentAsset（单 GLB），每个 persona 只加载关键覆盖贴图。
+    // 本地模型切换时 key 变化，会先挂起 specs，等新 asset 就绪后由 RemoteFigureGroup 补建实例。
     val remoteSpecs = frameState.remoteFigures.take(MAX_REMOTE_FIGURES)
-    val remoteLoadKey = remoteSpecs.joinToString("|") { "${it.id}:${it.assetKey}" }
+    val remoteLoadKey = remoteSpecs.joinToString("|") { "${it.id}:${it.assetKey}" } +
+        "|local:${modelAssetPath}:${activeModel?.id}:${activeModel?.version}:" +
+        "${activeModel?.hairColorHex}:${activeModel?.eyeColorHex}:${activeModel?.skirtColorHex}:${activeModel?.previewColorHex}"
     LaunchedEffect(scene, remoteLoadKey) {
-        val requests = scene.remoteAssetRequests(remoteSpecs)
-        for (req in requests) {
-            val model = withContext(Dispatchers.IO) {
-                runCatching { scene.loadModelAsset(req.modelAssetPath, req.manifest) }
-                    .onFailure { Log.e(TAG, "加载附近替身模型失败: ${req.modelAssetPath} (${req.manifest?.id})", it) }
+        val baseReq = scene.remoteBaseRequest(remoteSpecs)
+        if (baseReq != null) {
+            val baseModel = withContext(Dispatchers.IO) {
+                runCatching { scene.loadModelAsset(baseReq.modelAssetPath, null) }
+                    .onFailure { Log.e(TAG, "加载附近替身共享 GLB 失败: ${baseReq.modelAssetPath}", it) }
                     .getOrNull()
-            } ?: continue
-            scene.installRemoteAsset(req, model)
+            }
+            if (baseModel != null) scene.installRemoteBase(baseModel)
         }
-        scene.pruneRemoteAssets(remoteSpecs.map { it.id }.toSet())
+        for (spec in remoteSpecs) {
+            val look = withContext(Dispatchers.IO) {
+                runCatching { scene.loadRemoteLook(spec.manifest, spec.modelAssetPath) }
+                    .onFailure { Log.e(TAG, "加载附近替身贴图失败: ${spec.manifest?.id}", it) }
+                    .getOrNull()
+            }
+            scene.assignRemoteFigure(spec, look)
+        }
+        scene.releaseUnusedRemoteFigures(remoteSpecs.map { it.id }.toSet())
     }
 
     AndroidView(

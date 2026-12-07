@@ -33,7 +33,6 @@ import com.google.android.filament.gltfio.FilamentAsset
 import com.google.android.filament.gltfio.MaterialProvider
 import com.google.android.filament.gltfio.ResourceLoader
 import com.google.android.filament.gltfio.UbershaderProvider
-import com.persona.ar.character.animation.ActionTiming
 import com.persona.ar.character.animation.AnimationInput
 import com.persona.ar.character.animation.FaceRig
 import com.persona.ar.character.animation.FigureAnimator
@@ -42,10 +41,8 @@ import com.persona.ar.character.animation.GltfRigParser
 import com.persona.ar.character.animation.HumanoidBone
 import com.persona.ar.character.animation.PoseSolver
 import com.persona.ar.character.loader.PersonaGlbStyler
-import com.persona.ar.data.model.ActionType
 import com.persona.ar.data.model.PersonaModelManifest
 import com.persona.ar.data.model.TouchPart
-import com.persona.ar.character.skeleton.SkeletonStance
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.cos
@@ -95,9 +92,6 @@ class FigureScene(
         private const val ENV_CUBE_LEVELS = 5
         private const val IBL_UPDATE_INTERVAL_NANOS = 220_000_000L
 
-        /** 远端替身骨骼更新频率：空闲 10Hz，动作中 15Hz；GPU 蒙皮仍随每帧绘制 */
-        private const val REMOTE_IDLE_POSE_INTERVAL_NANOS = 100_000_000L
-        private const val REMOTE_ACTION_POSE_INTERVAL_NANOS = 66_000_000L
     }
 
     // ---- 核心对象 ----
@@ -115,6 +109,8 @@ class FigureScene(
     private val materialProvider: MaterialProvider = UbershaderProvider(engine)
     private val assetLoader = AssetLoader(engine, materialProvider, EntityManager.get())
     private val resourceLoader = ResourceLoader(engine, true)
+    /** 附近替身：单 GLB 共享资产 + 多实例 + 每 persona 贴图覆盖 */
+    private val remoteGroup = RemoteFigureGroup(context, engine, assetLoader, scene)
     private var asset: FilamentAsset? = null
     private var assetRootInstance = 0
     private var assetScale = 1f
@@ -134,11 +130,6 @@ class FigureScene(
     private var rigBindComplete = false
     private var lastAnimFrameNanos = 0L
 
-    // ---- 同场景远端替身（最多 MAX_REMOTE_FIGURES 个） ----
-    private val remoteInstances = LinkedHashMap<String, RemoteFigureInstance>()
-    private val remoteRenderableEntities = HashSet<Int>()
-    private var lastRemoteStatsNanos = 0L
-
     private class SkinnedRenderable(
         val rci: Int,
         val mesh: GltfRig.MeshNode,
@@ -150,34 +141,6 @@ class FigureScene(
         val faceRig: FaceRig,
         val weights: FloatArray
     )
-
-    /**
-     * 同场景中的一个远端 3D 替身。资产、骨骼、资源加载器完全独立；
-     * 共享 FigureScene 的 Renderer/SwapChain/相机/灯光/IBL，避免第二个 Filament 场景在部分机型上 beginFrame 失败。
-     */
-    private class RemoteFigureInstance(
-        val id: String,
-        val assetKey: String,
-        val asset: FilamentAsset,
-        val resourceLoader: ResourceLoader,
-        val rootInstance: Int,
-        val scale: Float,
-        val pivot: FloatArray,
-        val rig: GltfRig?,
-        val solver: PoseSolver?,
-        val animator: FigureAnimator?,
-        val skinned: MutableList<SkinnedRenderable>,
-        val boundMeshes: MutableSet<Int>
-    ) {
-        val input = AnimationInput()
-        val modelMatrix = FloatArray(16)
-        var rigBindComplete = false
-        var lastPoseNanos = 0L
-        var lastAction = ActionType.IDLE
-        var lastStance = SkeletonStance.STANDING
-        var visible = false
-        var poseUpdates = 0L
-    }
 
     class ModelAsset(val buffer: ByteBuffer, val rig: GltfRig?)
 
@@ -505,210 +468,19 @@ class FigureScene(
         if (lights.isNotEmpty()) scene.addEntities(lights)
     }
 
-    // ===================================================================== 同场景远端替身
+    // ===================================================================== 单 GLB 多实例远端替身 API
 
-    /** 返回当前需要 IO 层加载的远端资产请求（按 id 去重；资产 key 变化会先移除旧实例）。 */
-    fun remoteAssetRequests(specs: List<RemoteFigureSpec>): List<RemoteAssetRequest> {
-        if (destroyed) return emptyList()
-        val desired = specs.take(MAX_REMOTE_FIGURES)
-        // 先释放已经离开视野/房间的旧实例，给新替身腾出名额；否则两个旧实例会卡住新人的加载
-        val desiredIds = desired.map { it.id }.toSet()
-        remoteInstances.keys.filter { it !in desiredIds }.toList().forEach { removeRemote(it) }
-        val requests = ArrayList<RemoteAssetRequest>(desired.size)
-        for (spec in desired) {
-            if (spec.id.isBlank() || spec.assetKey.isBlank()) continue
-            val existing = remoteInstances[spec.id]
-            if (existing != null && existing.assetKey == spec.assetKey) continue
-            if (existing != null) removeRemote(spec.id)
-            requests.add(
-                RemoteAssetRequest(
-                    id = spec.id,
-                    assetKey = spec.assetKey,
-                    modelAssetPath = spec.modelAssetPath,
-                    manifest = spec.manifest
-                )
-            )
-        }
-        return requests
-    }
+    fun remoteBaseRequest(specs: List<RemoteFigureSpec>): RemoteAssetRequest? = remoteGroup.baseRequest(specs)
 
-    /** 在 IO 层完成 GLB 读取/风格化/骨骼解析后，在主线程把资产挂进当前唯一场景。 */
-    fun installRemoteAsset(request: RemoteAssetRequest, model: ModelAsset) {
-        if (destroyed) return
-        if (remoteInstances.containsKey(request.id)) return
-        if (remoteInstances.size >= MAX_REMOTE_FIGURES) {
-            Log.w(TAG, "附近替身已达上限 $MAX_REMOTE_FIGURES，忽略 ${request.id}")
-            return
-        }
-        val newAsset = runCatching { assetLoader.createAsset(model.buffer) }.getOrNull()
-        if (newAsset == null) {
-            Log.e(TAG, "远端资产 createAsset 返回 null: ${request.modelAssetPath}")
-            return
-        }
-        val loader = ResourceLoader(engine, true)
-        runCatching { loader.asyncBeginLoad(newAsset) }
-            .onFailure { Log.w(TAG, "远端资源异步加载启动失败: ${request.id}", it) }
-        newAsset.releaseSourceData()
+    fun installRemoteBase(model: ModelAsset) = remoteGroup.installBase(model.buffer, model.rig)
 
-        val box = newAsset.boundingBox
-        val center = box.center
-        val half = box.halfExtent
-        val pivot = floatArrayOf(center[0], center[1] - half[1], center[2])
-        val scale = DEFAULT_FIGURE_HEIGHT_METERS / (2f * half[1]).coerceAtLeast(1e-4f)
-        val rootInstance = transformManager.getInstance(newAsset.root)
-        val skinned = ArrayList<SkinnedRenderable>()
-        val boundMeshes = HashSet<Int>()
-        val r = model.rig
-        if (r != null) {
-            runCatching { bindRigShared(newAsset, r, skinned, boundMeshes, null, null) }
-                .onFailure { Log.w(TAG, "远端骨骼绑定失败: ${request.id}", it) }
-        }
-        val instance = RemoteFigureInstance(
-            id = request.id,
-            assetKey = request.assetKey,
-            asset = newAsset,
-            resourceLoader = loader,
-            rootInstance = rootInstance,
-            scale = scale,
-            pivot = pivot,
-            rig = r,
-            solver = r?.let { PoseSolver(it) },
-            animator = r?.let { FigureAnimator(it) },
-            skinned = skinned,
-            boundMeshes = boundMeshes
-        )
-        // 首帧先缩到 0，等 updateRemoteFigures 填入真实脚点，避免在原点闪一下
-        FigureProjectionMath.buildModelMatrix(
-            out = instance.modelMatrix,
-            footX = 0f, footY = -0.12f, footZ = -1.5f,
-            yawDegrees = 0f, uniformScale = 0f,
-            pivotX = pivot[0], pivotY = pivot[1], pivotZ = pivot[2]
-        )
-        transformManager.setTransform(rootInstance, instance.modelMatrix)
-        remoteInstances[request.id] = instance
-        Log.d(TAG, "远端 3D 替身已挂载: ${request.id} (${request.manifest?.id ?: "hoshino"}) scale=$scale")
-    }
+    fun loadRemoteLook(manifest: PersonaModelManifest?, path: String): RemoteFigureGroup.RemoteLookData? =
+        remoteGroup.loadLook(manifest, path)
 
-    /** 移除已不在附近列表中的替身，并强制把实例数压到上限内。 */
-    fun pruneRemoteAssets(activeIds: Set<String>) {
-        val stale = remoteInstances.keys.filter { it !in activeIds }
-        stale.forEach { removeRemote(it) }
-        while (remoteInstances.size > MAX_REMOTE_FIGURES) {
-            removeRemote(remoteInstances.keys.firstOrNull() ?: break)
-        }
-    }
+    fun assignRemoteFigure(spec: RemoteFigureSpec, look: RemoteFigureGroup.RemoteLookData?) =
+        remoteGroup.assign(spec, look)
 
-    private fun populateRemoteScene(inst: RemoteFigureInstance) {
-        val rcm = engine.renderableManager
-        while (true) {
-            val count = inst.asset.popRenderables(readyRenderables)
-            if (count == 0) break
-            for (i in 0 until count) {
-                val entity = readyRenderables[i]
-                val ri = rcm.getInstance(entity)
-                if (ri != 0) {
-                    // 远端替身不参与 2048 阴影贴图、不接收阴影、不参与屏幕空间接触阴影，
-                    // 显著降低每帧阴影 pass 与 fragment 采样成本（名牌已有地面光环）
-                    rcm.setCastShadows(ri, false)
-                    rcm.setReceiveShadows(ri, false)
-                    rcm.setScreenSpaceContactShadows(ri, false)
-                }
-                remoteRenderableEntities.add(entity)
-            }
-            scene.addEntities(readyRenderables.copyOf(count))
-        }
-        val r = inst.rig
-        if (r != null && !inst.rigBindComplete) {
-            inst.rigBindComplete = bindRigShared(inst.asset, r, inst.skinned, inst.boundMeshes, null, null)
-        }
-        // 远端 GLB 自带的灯光不加入场景，避免破坏本机台灯/IBL 的曝光一致性
-    }
-
-    private fun updateRemoteFigures(f: FigureFrameState) {
-        if (remoteInstances.isEmpty()) return
-        val specs = f.remoteFigures.take(MAX_REMOTE_FIGURES).associateBy { it.id }
-        var visibleCount = 0
-        val now = f.timeNanos
-        for ((id, inst) in remoteInstances) {
-            val spec = specs[id] ?: continue
-            val visible = f.isWorldAnchored && spec.inView
-            inst.visible = visible
-            if (visible) visibleCount++
-            FigureProjectionMath.buildModelMatrix(
-                out = inst.modelMatrix,
-                footX = spec.worldX,
-                footY = spec.worldY,
-                footZ = spec.worldZ,
-                yawDegrees = spec.yawDegrees,
-                uniformScale = if (visible) inst.scale else 0f,
-                pivotX = inst.pivot[0],
-                pivotY = inst.pivot[1],
-                pivotZ = inst.pivot[2]
-            )
-            transformManager.setTransform(inst.rootInstance, inst.modelMatrix)
-            if (visible) updateRemotePose(inst, spec, now)
-        }
-        if (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0 &&
-            now - lastRemoteStatsNanos > 1_000_000_000L
-        ) {
-            lastRemoteStatsNanos = now
-            val updates = remoteInstances.values.sumOf { it.poseUpdates }
-            Log.d("Remote3D", "loaded=${remoteInstances.size} visible=$visibleCount poseUpdates=$updates")
-        }
-    }
-
-    /** 远端骨骼空闲 10Hz / 动作 15Hz 更新；根变换仍每帧跟随，移动不卡顿。 */
-    private fun updateRemotePose(inst: RemoteFigureInstance, spec: RemoteFigureSpec, nowNanos: Long) {
-        val solver = inst.solver ?: return
-        val animator = inst.animator ?: return
-        val elapsed = elapsedSince(spec.actionStartedAtNanos, nowNanos)
-        val actionActive = spec.action != ActionType.IDLE &&
-            spec.action != ActionType.SIT &&
-            elapsed <= ActionTiming.durationOf(spec.action) + 0.35f
-        val interval = if (actionActive) REMOTE_ACTION_POSE_INTERVAL_NANOS else REMOTE_IDLE_POSE_INTERVAL_NANOS
-        val stateChanged = spec.action != inst.lastAction || spec.stance != inst.lastStance
-        if (!stateChanged && nowNanos - inst.lastPoseNanos < interval) return
-
-        val dt = if (inst.lastPoseNanos == 0L) 0.1f
-        else ((nowNanos - inst.lastPoseNanos) / 1_000_000_000.0).toFloat().coerceIn(0.03f, 0.2f)
-        inst.lastPoseNanos = nowNanos
-        inst.lastAction = spec.action
-        inst.lastStance = spec.stance
-        inst.input.dtSeconds = dt
-        inst.input.timeSeconds = (nowNanos % 3_600_000_000_000L) / 1_000_000_000f
-        inst.input.action = spec.action
-        inst.input.actionElapsed = if (actionActive) elapsed else Float.MAX_VALUE
-        inst.input.emotion = com.persona.ar.data.model.EmotionType.NEUTRAL
-        inst.input.expression = "SMILE"
-        inst.input.lipSync = 0f
-        inst.input.speaking = false
-        inst.input.stance = spec.stance
-        inst.input.gazeX = 0f
-        inst.input.gazeY = 0f
-        inst.input.inertialSway = 0f
-        inst.input.touchReaction = null
-        inst.input.touchElapsed = Float.MAX_VALUE
-        animator.update(inst.input)
-        solver.solve(animator.angles, animator.hipsOffsetX, animator.hipsOffsetY, animator.hipsOffsetZ)
-        val rcm = engine.renderableManager
-        for (sr in inst.skinned) {
-            solver.computeSkinMatrices(sr.mesh, sr.boneMatrices)
-            rcm.setBonesAsMatrices(sr.rci, sr.boneMatrices)
-        }
-        inst.poseUpdates++
-    }
-
-    private fun removeRemote(id: String) {
-        val inst = remoteInstances.remove(id) ?: return
-        runCatching {
-            inst.resourceLoader.asyncCancelLoad()
-            inst.resourceLoader.destroy()
-            val entities = inst.asset.getEntities()
-            scene.removeEntities(entities)
-            remoteRenderableEntities.removeAll(entities.toSet())
-            assetLoader.destroyAsset(inst.asset)
-        }.onFailure { Log.w(TAG, "释放附近替身失败: $id", it) }
-    }
+    fun releaseUnusedRemoteFigures(activeIds: Set<String>) = remoteGroup.releaseUnused(activeIds)
 
     // ===================================================================== 地面
 
@@ -767,19 +539,16 @@ class FigureScene(
     fun render(frame: FigureFrameState): Boolean {
         val sc = swapChain ?: return false
         resourceLoader.asyncUpdateLoad()
-        for (inst in remoteInstances.values) {
-            runCatching { inst.resourceLoader.asyncUpdateLoad() }
-        }
+        remoteGroup.renderTick()
         assetLoader.gc()
         asset?.let { populateScene(it) }
-        for (inst in remoteInstances.values) populateRemoteScene(inst)
 
         updateCamera(frame)
         updateLights(frame)
         updateGround(frame)
         updateFigure(frame)
         val dt = updateAnimation(frame)
-        updateRemoteFigures(frame)
+        remoteGroup.update(frame.remoteFigures, frame.timeNanos, frame.isWorldAnchored)
         updateJointScreenProjections()
         lastAnimDt = dt
 
@@ -1117,6 +886,7 @@ class FigureScene(
         return ((nowNanos - startNanos) / 1_000_000_000.0).toFloat()
     }
 
+
     // ===================================================================== 精准 3D 骨骼拾取
 
     fun requestPick(x: Int, y: Int, onResult: (TouchPart?) -> Unit) {
@@ -1129,7 +899,7 @@ class FigureScene(
         view.pick(px, pickY, pickHandler) { result ->
             val entity = result.renderable
             // 远端替身不参与本机手办的摸头/牵手拾取，互动走名牌面板
-            if (entity == 0 || entity == groundEntity || entity in remoteRenderableEntities || asset == null) {
+            if (entity == 0 || entity == groundEntity || entity in remoteGroup.visibleRenderableEntities || asset == null) {
                 onResult(null)
             } else {
                 onResult(classifyPart(entity, x.toFloat(), y.toFloat()))
@@ -1176,7 +946,7 @@ class FigureScene(
     fun destroy() {
         if (destroyed) return
         destroyed = true
-        remoteInstances.keys.toList().forEach { removeRemote(it) }
+        remoteGroup.destroy()
         destroyAsset()
         assetLoader.destroy()
         materialProvider.destroyMaterials()
