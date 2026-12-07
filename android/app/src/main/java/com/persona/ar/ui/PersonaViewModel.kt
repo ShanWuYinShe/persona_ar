@@ -8,8 +8,11 @@ import android.util.Base64
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.persona.ar.ar.ARSpatialAnchor
+import com.persona.ar.ar.ARTrackerType
 import com.persona.ar.ar.ARTrackingStatus
 import com.persona.ar.ar.EnvironmentalOpticalProfile
+import com.persona.ar.ar.HuaweiAREngineSession
 import com.persona.ar.ar.UniversalSensorSurfaceTracker
 import com.persona.ar.ar.VisualAnchorObservation
 import com.persona.ar.audio.AudioPlayer
@@ -67,6 +70,10 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
     private val audioPlayer = AudioPlayer(application)
     private val voiceRecorder = VoiceRecorder()
     private val universalTracker = UniversalSensorSurfaceTracker(application)
+    /** 当前设备是否安装并支持华为 AR Engine；仅此时走华为 SLAM，其余设备保持自研 tracker。 */
+    val isHuaweiEngineAvailable: Boolean = HuaweiAREngineSession.isAvailable(application)
+    @Volatile private var huaweiSession: HuaweiAREngineSession? = null
+    private var huaweiCollectJob: Job? = null
     private val modelManager = PersonaModelManager(application)
     private val preferences = PersonaPreferences(application)
     private val wsClient = PersonaWebSocketClient()
@@ -480,7 +487,63 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
         scheduleActionReset(action, startedAt)
     }
 
+    /**
+     * 华为 AR Engine 相机视图创建后注入 session；只采集它的锚点/追踪状态，
+     * 不启动自研 UniversalSensorSurfaceTracker，避免两套相机/位姿源同时工作。
+     */
+    fun onHuaweiSessionReady(session: HuaweiAREngineSession) {
+        huaweiSession = session
+        huaweiCollectJob?.cancel()
+        huaweiCollectJob = viewModelScope.launch {
+            launch {
+                session.spatialAnchor.collect { tracked ->
+                    _uiState.update { current ->
+                        current.copy(
+                            spatialAnchor = tracked,
+                            visualState = current.visualState.copy(
+                                scale = tracked.scaleFactor,
+                                cameraPitchDegrees = tracked.cameraPitchDegrees,
+                                cameraRollDegrees = tracked.cameraRollDegrees
+                            )
+                        )
+                    }
+                    if (tracked.isAnchored) {
+                        val pan = when {
+                            tracked.isInView -> ((tracked.screenX - 0.5f) * 2f).coerceIn(-1f, 1f)
+                            else -> (tracked.azimuthDeltaDegrees / 45f).coerceIn(-1f, 1f)
+                        }
+                        audioPlayer.updateSpatialAudio((pan + 1f) / 2f, tracked.scaleFactor)
+                    }
+                }
+            }
+            launch {
+                session.trackingStatus.collect { status ->
+                    _uiState.update { it.copy(arTrackingStatus = status) }
+                }
+            }
+        }
+    }
+
+    fun onHuaweiSessionReleased() {
+        huaweiCollectJob?.cancel()
+        huaweiCollectJob = null
+        huaweiSession = null
+    }
+
     private fun setupSensors() {
+        android.util.Log.i("HuaweiAREngine", "route huawei=$isHuaweiEngineAvailable")
+        if (isHuaweiEngineAvailable) {
+            _uiState.update { current ->
+                current.copy(
+                    arTrackingStatus = ARTrackingStatus.SEARCHING_PLANE,
+                    spatialAnchor = current.spatialAnchor.copy(
+                        trackerType = ARTrackerType.HUAWEI_AR_ENGINE,
+                        planeTypeDescription = "华为 AR Engine 待放置"
+                    )
+                )
+            }
+            return
+        }
         universalTracker.start()
         viewModelScope.launch {
             universalTracker.spatialAnchor.collect { tracked ->
@@ -1233,6 +1296,12 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun onTapPlaceAnchor(screenX: Float, screenY: Float) {
+        if (isHuaweiEngineAvailable) {
+            audioPlayer.updateSpatialAudio(screenX, 1.0f)
+            huaweiSession?.requestPlacement(screenX, screenY)
+            _uiState.update { it.copy(arTrackingStatus = ARTrackingStatus.SEARCHING_PLANE) }
+            return
+        }
         audioPlayer.updateSpatialAudio(screenX, 1.0f)
         universalTracker.anchorToDesktop(screenX, screenY)
         universalTracker.updateCameraFocus(true, System.currentTimeMillis())
@@ -1247,6 +1316,14 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun onTransformAnchor(scaleMultiplier: Float, rotationYawDelta: Float) {
+        if (isHuaweiEngineAvailable) {
+            huaweiSession?.updateScale(scaleMultiplier)
+            huaweiSession?.updateRotation(rotationYawDelta)
+            val anchor = huaweiSession?.spatialAnchor?.value ?: _uiState.value.spatialAnchor
+            audioPlayer.updateSpatialAudio(anchor.screenX, anchor.scaleFactor)
+            _uiState.update { it.copy(spatialAnchor = anchor) }
+            return
+        }
         val wasMacro = universalTracker.spatialAnchor.value.isMacroProximity
         universalTracker.updateScale(scaleMultiplier)
         universalTracker.updateRotation(rotationYawDelta)
@@ -1278,6 +1355,12 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun onResetAnchor() {
+        if (isHuaweiEngineAvailable) {
+            huaweiSession?.resetAnchor()
+            audioPlayer.updateSpatialAudio(0.5f, 1.0f)
+            _uiState.update { it.copy(arTrackingStatus = ARTrackingStatus.PLANE_DETECTED) }
+            return
+        }
         universalTracker.resetAnchor()
         audioPlayer.updateSpatialAudio(0.5f, 1.0f)
         _uiState.update { current ->
@@ -1290,6 +1373,21 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
 
     /** 设置 3D 骨骼体态（站立 ↔ 桌沿垂腿坐姿） */
     fun setSkeletonStance(stance: SkeletonStance) {
+        if (isHuaweiEngineAvailable) {
+            huaweiSession?.updateSkeletonStance(stance)
+            val startedAt = System.nanoTime()
+            _uiState.update { current ->
+                current.copy(
+                    spatialAnchor = current.spatialAnchor.copy(skeletonStance = stance),
+                    visualState = current.visualState.copy(
+                        skeletonStance = stance,
+                        action = if (stance == SkeletonStance.SITTING) ActionType.SIT else current.visualState.action,
+                        actionStartedAtNanos = startedAt
+                    )
+                )
+            }
+            return
+        }
         universalTracker.updateSkeletonStance(stance)
         val startedAt = System.nanoTime()
         _uiState.update { current ->
@@ -1330,6 +1428,7 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
      * 开始拖拽 3D 模型重定位（射线-桌面水平面求交，零回弹零乱跑）
      */
     fun onDragStart(screenX: Float, screenY: Float) {
+        if (isHuaweiEngineAvailable) return
         universalTracker.beginDrag(screenX, screenY)
         universalTracker.updateCameraFocus(false)
     }
@@ -1338,6 +1437,7 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
      * 拖拽移动 3D 模型（严格落在手指所在物理桌面水平面射线交点）
      */
     fun onDragTo(screenX: Float, screenY: Float) {
+        if (isHuaweiEngineAvailable) return
         val updated = universalTracker.dragTo(screenX, screenY)
         audioPlayer.updateSpatialAudio(updated.screenX, updated.scaleFactor)
     }
@@ -1346,6 +1446,11 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
      * 结束拖拽：稳停在用户松手位置，刷新该处特征点并对焦测光
      */
     fun onDragEnd() {
+        if (isHuaweiEngineAvailable) {
+            val anchor = _uiState.value.spatialAnchor
+            huaweiSession?.requestPlacement(anchor.screenX, anchor.screenY)
+            return
+        }
         val ended = universalTracker.endDrag()
         universalTracker.updateCameraFocus(true, System.currentTimeMillis())
         audioPlayer.updateSpatialAudio(ended.screenX, ended.scaleFactor)
