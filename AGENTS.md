@@ -30,6 +30,7 @@
 
 ## 共享物理空间（Space）
 - 服务端位于 `server/internal/space`，路由前缀 `/api/v1/space`：创建/加入/离开房间、两点评分校准、位姿 WS 广播（10Hz 节流）与成员互动转发；房间数据为内存态，空房 TTL 回收。
+- 单替身约束：同一稳定安装用户（`user_id`）同时只能有一个在场替身；客户端用安装级 UUID 上报，服务端跨房间校验并返回 409 `ErrUserAlreadyDeployed`。同一用户离开/断线移除后才可重新加入。
 - 坐标约定：**客户端上报本地 AR 世界位姿**，服务端持有每人的 local→room 相似变换并广播 room 坐标；客户端渲染远端替身时用 `SpaceMath.roomToLocal` 逆变换。禁止客户端先 `localToRoom` 再上报（会二次变换，替身与距离全部搬错）。
 - 校准：房主与访客在桌面依次轻触**同一对物理参照点**（相距 ≥15cm）；`calibrated` 仅在房主与至少一名访客都提交后为 true，`self.transform` 是本人 local→room 变换。未 `calibrated` 时服务端可能回退广播本地坐标，客户端**不得**渲染远端替身或显示精确距离。
 - 远端替身实现：`FigureScene` 在唯一场景内维护最多 `MAX_REMOTE_FIGURES=2` 个远端实例，由 `RemoteFigureGroup` 管理；所有远端共用一份基础 GLB（`AssetLoader.createInstancedAsset` 一次创建 2 个实例），每个实例有自己的 root / `MaterialInstance` / `PoseSolver` / `FigureAnimator`，共享 Renderer/SwapChain/相机/灯光/IBL。**禁止**为远端创建第二个 `FigureScene`/Renderer（多 SwapChain 在部分机型 `beginFrame` 持续失败、画面冻结首帧）。远端基础 GLB 在 IO 线程解析、主线程创建实例；按 persona 只替换 5 张关键贴图（EyeIris / Hair_00_03 / Body / Onepiece / Shoes，256px + mipmap）和 hair/brow/eyelash `baseColorFactor`，不加载第二份完整 GLB。**关键坑**：instanced asset 的 `FilamentAsset.getEntities()` 返回全部实例实体（2×162=324）；按 mesh 名字绑定骨骼必须用默认实例 `asset.getInstance().getEntities()`（162）的索引映射，否则骨骼矩阵上传到错误实例，远端停在 T-pose。本机手办仍用独立的 `createAsset` 资产，**不要**把远端实例挂到本机资产上（会污染本机实例/骨骼绑定）。空闲 10Hz、动作 15Hz 更新骨骼，关闭表情 morph 与阴影投射，视野外 `scale=0` 参与剔除，离开房间释放共享资产与资源加载器。**不要**再退回 Canvas 全息替身。

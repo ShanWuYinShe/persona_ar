@@ -2,6 +2,7 @@ package com.persona.ar.data.preferences
 
 import android.content.Context
 import android.content.SharedPreferences
+import java.util.UUID
 import com.google.gson.Gson
 import com.google.gson.annotations.SerializedName
 import com.persona.ar.data.model.BubbleDisplayMode
@@ -111,8 +112,18 @@ class PersonaPreferences(context: Context) {
             .apply()
     }
 
+    /** 本安装的稳定用户 ID：服务端用它保证同一用户同时只有一个在场替身。 */
+    fun spaceUserId(): String {
+        val existing = prefs.getString(KEY_SPACE_USER_ID, null)
+        if (!existing.isNullOrBlank()) return existing
+        val generated = "install_" + UUID.randomUUID().toString()
+        prefs.edit().putString(KEY_SPACE_USER_ID, generated).apply()
+        return generated
+    }
+
     companion object {
         private const val PREFS_NAME = "persona_ar_settings_v1"
         private const val KEY_SNAPSHOT = "settings_snapshot_json"
+        private const val KEY_SPACE_USER_ID = "space_user_id"
     }
 }

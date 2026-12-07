@@ -69,14 +69,17 @@ data class SpaceSnapshot(
 /** POST /rooms 创建房间请求 */
 data class SpaceCreateRequest(
     @SerializedName("display_name") val displayName: String,
-    @SerializedName("persona_id") val personaId: String
+    @SerializedName("persona_id") val personaId: String,
+    /** 稳定安装用户 ID；用于服务端保证同一用户同时只有一个在场替身。 */
+    @SerializedName("user_id") val userId: String = ""
 )
 
 /** POST /rooms/join 加入房间请求 */
 data class SpaceJoinRequest(
     val code: String,
     @SerializedName("display_name") val displayName: String,
-    @SerializedName("persona_id") val personaId: String
+    @SerializedName("persona_id") val personaId: String,
+    @SerializedName("user_id") val userId: String = ""
 )
 
 /** POST /rooms 与 POST /rooms/join 的响应 */
