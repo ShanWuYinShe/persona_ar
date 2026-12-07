@@ -45,6 +45,9 @@ class HuaweiAREngineSession(private val context: Context) {
     private var anchor: ARAnchor? = null
     private var lastFrame: ARFrame? = null
     @Volatile private var pendingPlacement: FloatArray? = null
+    @Volatile private var dragWorld: FloatArray? = null
+    private var dragActive = false
+    private var dragPlaneY = 0f
     @Volatile private var cameraTextureReady = false
     @Volatile private var sessionResumed = false
     private var displayWidth = 1
@@ -153,6 +156,56 @@ class HuaweiAREngineSession(private val context: Context) {
         pendingPlacement = floatArrayOf(screenX.coerceIn(0f, 1f), screenY.coerceIn(0f, 1f))
     }
 
+    /** UI 线程调用：开始拖拽已放置的模型，锁定当前桌面平面高度。 */
+    fun beginDrag() {
+        val current = _spatialAnchor.value
+        if (anchor == null && !current.isAnchored) return
+        dragActive = true
+        dragPlaneY = if (anchor != null) current.worldAnchorY else current.cameraPosY - 0.45f
+        dragWorld = floatArrayOf(current.worldAnchorX, current.worldAnchorY, current.worldAnchorZ)
+    }
+
+    /** UI 线程调用：拖拽跟手；用相机基与视线求交固定桌面平面，不依赖帧间尺度递推。 */
+    fun dragTo(screenX: Float, screenY: Float) {
+        if (!dragActive) return
+        val s = _spatialAnchor.value
+        val ray = FloatArray(3)
+        SpatialMath3D.screenToWorldRay(
+            screenX.coerceIn(0f, 1f),
+            screenY.coerceIn(0f, 1f),
+            s.effectiveVerticalFovDegrees,
+            s.cameraAspect,
+            floatArrayOf(s.cameraRightX, s.cameraRightY, s.cameraRightZ),
+            floatArrayOf(s.cameraUpX, s.cameraUpY, s.cameraUpZ),
+            floatArrayOf(s.cameraForwardX, s.cameraForwardY, s.cameraForwardZ),
+            ray
+        )
+        val out = FloatArray(3)
+        SpatialMath3D.intersectRayWithHorizontalPlane(
+            s.cameraPosX, s.cameraPosY, s.cameraPosZ, ray, dragPlaneY,
+            fallbackDistance = 0.9f, outPoint = out
+        )
+        dragWorld = out
+    }
+
+    /** UI 线程调用：松手落锚，把桌面位置固定到 AR 会话，避免漂移。 */
+    fun endDrag() {
+        if (!dragActive) return
+        dragActive = false
+        val world = dragWorld
+        dragWorld = null
+        if (world == null) return
+        val ar = session ?: return
+        runCatching {
+            val created = ar.createAnchor(ARPose.makeTranslation(world[0], world[1], world[2]))
+            if (created != null) {
+                runCatching { anchor?.detach() }
+                anchor = created
+                Log.i(TAG, "drag anchor created id=${created.id} world=(${world[0]},${world[1]},${world[2]})")
+            }
+        }.onFailure { Log.e(TAG, "drag anchor failed", it) }
+    }
+
     fun resetAnchor() {
         runCatching { anchor?.detach() }
         anchor = null
@@ -187,11 +240,14 @@ class HuaweiAREngineSession(private val context: Context) {
             plane.type == ARPlane.PlaneType.HORIZONTAL_UPWARD_FACING &&
                 runCatching { plane.isPoseInPolygon(hit.hitPose) }.getOrDefault(true)
         }
-        val hit = horizontal ?: hitList.firstOrNull()
-        if (hit == null) return
+        if (horizontal == null) {
+            // 没有水平向上平面时不落锚：接受任意命中会把模型锚到墙面或远处平面。
+            Log.i(TAG, "place miss: hits=${hitList.size} 无水平向上平面，保持原锚点")
+            return
+        }
         runCatching { anchor?.detach() }
-        anchor = hit.createAnchor()
-        Log.i(TAG, "anchor created id=${anchor?.id} distance=${hit.distance}")
+        anchor = horizontal.createAnchor()
+        Log.i(TAG, "anchor created id=${anchor?.id} distance=${horizontal.distance}")
         publishLocked(frame)
     }
 
@@ -216,7 +272,7 @@ class HuaweiAREngineSession(private val context: Context) {
         }.getOrDefault(62f).coerceIn(35f, 88f)
 
         val anchorPose = anchor?.pose
-        val world = anchorPose?.translationOrZero() ?: run {
+        val world = dragWorld ?: anchorPose?.translationOrZero() ?: run {
             floatArrayOf(camPos[0] + forward[0] * 0.65f, camPos[1] + forward[1] * 0.65f, camPos[2] + forward[2] * 0.65f)
         }
         val inView = runCatching {

@@ -1428,7 +1428,10 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
      * 开始拖拽 3D 模型重定位（射线-桌面水平面求交，零回弹零乱跑）
      */
     fun onDragStart(screenX: Float, screenY: Float) {
-        if (isHuaweiEngineAvailable) return
+        if (isHuaweiEngineAvailable) {
+            huaweiSession?.beginDrag()
+            return
+        }
         universalTracker.beginDrag(screenX, screenY)
         universalTracker.updateCameraFocus(false)
     }
@@ -1437,7 +1440,10 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
      * 拖拽移动 3D 模型（严格落在手指所在物理桌面水平面射线交点）
      */
     fun onDragTo(screenX: Float, screenY: Float) {
-        if (isHuaweiEngineAvailable) return
+        if (isHuaweiEngineAvailable) {
+            huaweiSession?.dragTo(screenX, screenY)
+            return
+        }
         val updated = universalTracker.dragTo(screenX, screenY)
         audioPlayer.updateSpatialAudio(updated.screenX, updated.scaleFactor)
     }
@@ -1447,8 +1453,7 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
      */
     fun onDragEnd() {
         if (isHuaweiEngineAvailable) {
-            val anchor = _uiState.value.spatialAnchor
-            huaweiSession?.requestPlacement(anchor.screenX, anchor.screenY)
+            huaweiSession?.endDrag()
             return
         }
         val ended = universalTracker.endDrag()
