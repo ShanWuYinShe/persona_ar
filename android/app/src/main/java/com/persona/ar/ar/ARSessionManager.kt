@@ -119,7 +119,7 @@ class ARSessionManager(private val context: Context) {
                             screenX = tapScreenX,
                             screenY = tapScreenY,
                             isAnchored = true,
-                            planeTypeDescription = "物理桌面 (ARCore)"
+                            planeTypeDescription = "水平面 (ARCore)"
                         )
                         _trackingStatus.value = ARTrackingStatus.ANCHORED
                         return true

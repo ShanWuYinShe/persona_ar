@@ -217,7 +217,7 @@ fun RemoteAvatarTags(
 
         avatars.filter { it.inView }.forEach { avatar ->
             val tagWidth = 152.dp
-            // 右侧有站姿/附近/看桌面/合影竖排操作栏，名牌安全区必须让出约 92dp，避免文字被按钮压住
+            // 右侧有站姿/附近/看实景/合影竖排操作栏，名牌安全区必须让出约 92dp，避免文字被按钮压住
             val rightRailSafe = 92.dp
             val maxX = (maxWidth - rightRailSafe - tagWidth / 2f).coerceAtLeast(tagWidth / 2f)
             // 名牌对准 3D 模型的脚点/身体中线；headNormX 在相机有滚转时会把名牌甩到屏幕中央，

@@ -426,7 +426,7 @@ fun ARCoreOverlay(
                 ARGuidePill(
                     icon = Icons.Filled.CenterFocusStrong,
                     text = when (calibrationPoints.size) {
-                        0 -> "轻触桌面上放置的两个参照点之一（A）"
+                        0 -> "轻触地面/桌面上的参照点（A）"
                         1 -> "再轻触另一个参照点 B（与 A 相距至少 15cm）"
                         else -> "校准点已提交，等待房间内其他伙伴..."
                     },
@@ -443,14 +443,14 @@ fun ARCoreOverlay(
                 ARTrackingStatus.SEARCHING_PLANE -> {
                     ARGuidePill(
                         icon = Icons.Filled.CenterFocusStrong,
-                        text = "正在扫描桌面空间，请缓缓移动镜头...",
+                        text = "正在扫描地面/桌面平面，请缓缓移动镜头...",
                         bgColor = Color(0xE6281C38)
                     )
                 }
                 ARTrackingStatus.PLANE_DETECTED -> {
                     ARGuidePill(
                         icon = Icons.Filled.TouchApp,
-                        text = "轻触桌面任意处召唤 $partnerName ✨",
+                        text = "轻触地面或桌面召唤 $partnerName ✨",
                         bgColor = Color(0xE60091EA)
                     )
                 }
@@ -458,7 +458,7 @@ fun ARCoreOverlay(
                 ARTrackingStatus.TRACKING_LOST -> {
                     ARGuidePill(
                         icon = Icons.Filled.CenterFocusStrong,
-                        text = "请对准桌面纹理，确保清晰定位",
+                        text = "请对准地面/桌面纹理，确保清晰定位",
                         bgColor = Color(0xE6C62828)
                     )
                 }
