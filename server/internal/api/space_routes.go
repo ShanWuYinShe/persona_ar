@@ -29,12 +29,14 @@ const (
 type spaceCreateRequest struct {
 	DisplayName string `json:"display_name"`
 	PersonaID   string `json:"persona_id"`
+	UserID      string `json:"user_id"`
 }
 
 type spaceJoinRequest struct {
 	Code        string `json:"code"`
 	DisplayName string `json:"display_name"`
 	PersonaID   string `json:"persona_id"`
+	UserID      string `json:"user_id"`
 }
 
 type spaceLeaveRequest struct {
@@ -70,6 +72,8 @@ func respondSpaceError(c *gin.Context, err error) {
 		errors.Is(err, space.ErrInvalidPose),
 		errors.Is(err, space.ErrInvalidInteraction):
 		c.JSON(http.StatusBadRequest, gin.H{"detail": err.Error()})
+	case errors.Is(err, space.ErrUserAlreadyDeployed):
+		c.JSON(http.StatusConflict, gin.H{"detail": err.Error()})
 	default:
 		c.JSON(http.StatusInternalServerError, gin.H{"detail": err.Error()})
 	}
@@ -81,7 +85,11 @@ func handleSpaceCreateRoom(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"detail": "请求体格式错误: " + err.Error()})
 		return
 	}
-	session := space.DefaultHub.CreateRoom(req.DisplayName, req.PersonaID)
+	session, err := space.DefaultHub.CreateRoomWithUser(req.DisplayName, req.PersonaID, req.UserID)
+	if err != nil {
+		respondSpaceError(c, err)
+		return
+	}
 	c.JSON(http.StatusOK, session)
 }
 
@@ -91,7 +99,7 @@ func handleSpaceJoinRoom(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"detail": "请求体格式错误: " + err.Error()})
 		return
 	}
-	session, err := space.DefaultHub.JoinRoom(req.Code, req.DisplayName, req.PersonaID)
+	session, err := space.DefaultHub.JoinRoomWithUser(req.Code, req.DisplayName, req.PersonaID, req.UserID)
 	if err != nil {
 		respondSpaceError(c, err)
 		return

@@ -53,6 +53,7 @@ var (
 	ErrInvalidPose         = errors.New("位姿数值非法")
 	ErrInvalidInteraction  = errors.New("不支持的互动类型")
 	ErrTargetNotFound      = errors.New("互动目标不存在或不在同一房间")
+	ErrUserAlreadyDeployed = errors.New("你已派出一个替身，请先收回当前替身再加入")
 )
 
 // InteractionKindLabels 互动类型白名单（key 为协议值，value 为中文展示名）。
@@ -349,6 +350,7 @@ type participant struct {
 	id          string
 	displayName string
 	personaID   string
+	userID      string
 	isHost      bool
 	seq         uint64
 
@@ -452,17 +454,28 @@ func (h *Hub) Sweep() {
 	}
 }
 
-// CreateRoom 创建房间并返回房主会话。
+// CreateRoom 创建房间并返回房主会话（无用户身份的兼容入口）。
 func (h *Hub) CreateRoom(displayName, personaID string) *Session {
+	session, _ := h.CreateRoomWithUser(displayName, personaID, "")
+	return session
+}
+
+// CreateRoomWithUser 创建房间并绑定稳定用户 ID；同一用户已有在场替身时拒绝。
+func (h *Hub) CreateRoomWithUser(displayName, personaID, userID string) (*Session, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+
+	userID = strings.TrimSpace(userID)
+	if h.userDeployedLocked(userID) {
+		return nil, ErrUserAlreadyDeployed
+	}
 
 	r := &room{
 		id:           h.newRoomIDLocked(),
 		code:         h.newRoomCodeLocked(),
 		participants: make(map[string]*participant),
 	}
-	host := h.newParticipantLocked(r, displayName, personaID, true)
+	host := h.newParticipantLocked(r, displayName, personaID, userID, true)
 	r.hostID = host.id
 	h.addParticipantLocked(r, host)
 	h.rooms[r.id] = r
@@ -474,13 +487,23 @@ func (h *Hub) CreateRoom(displayName, personaID string) *Session {
 		HostID:   host.id,
 		SelfID:   host.id,
 		Snapshot: h.snapshotLocked(r, host.id),
-	}
+	}, nil
 }
 
-// JoinRoom 通过 6 位空间码加入房间。
+// JoinRoom 通过 6 位空间码加入房间（无用户身份的兼容入口）。
 func (h *Hub) JoinRoom(code, displayName, personaID string) (*Session, error) {
+	return h.JoinRoomWithUser(code, displayName, personaID, "")
+}
+
+// JoinRoomWithUser 通过空间码加入房间；同一稳定用户已有在场替身时拒绝。
+func (h *Hub) JoinRoomWithUser(code, displayName, personaID, userID string) (*Session, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+
+	userID = strings.TrimSpace(userID)
+	if h.userDeployedLocked(userID) {
+		return nil, ErrUserAlreadyDeployed
+	}
 
 	roomID, ok := h.codes[strings.ToUpper(strings.TrimSpace(code))]
 	if !ok {
@@ -492,7 +515,7 @@ func (h *Hub) JoinRoom(code, displayName, personaID string) (*Session, error) {
 		return nil, ErrCodeNotFound
 	}
 
-	p := h.newParticipantLocked(r, displayName, personaID, false)
+	p := h.newParticipantLocked(r, displayName, personaID, userID, false)
 	h.addParticipantLocked(r, p)
 	// 房间坐标系可能已经存在：新成员此前不可能提交过校准点，因此无需重算变换。
 	h.broadcastSnapshotLocked(r)
@@ -813,7 +836,22 @@ func (h *Hub) newRoomCodeLocked() string {
 	return strings.ToUpper(randomHex(8))
 }
 
-func (h *Hub) newParticipantLocked(r *room, displayName, personaID string, isHost bool) *participant {
+// userDeployedLocked 判断稳定用户是否已在任意房间拥有在场替身。
+func (h *Hub) userDeployedLocked(userID string) bool {
+	if strings.TrimSpace(userID) == "" {
+		return false
+	}
+	for _, r := range h.rooms {
+		for _, p := range r.participants {
+			if p.userID == userID {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (h *Hub) newParticipantLocked(r *room, displayName, personaID, userID string, isHost bool) *participant {
 	id := "p_" + randomHex(8)
 	for i := 0; i < 100; i++ {
 		if _, exists := r.participants[id]; !exists {
@@ -825,6 +863,7 @@ func (h *Hub) newParticipantLocked(r *room, displayName, personaID string, isHos
 		id:          id,
 		displayName: strings.TrimSpace(displayName),
 		personaID:   strings.TrimSpace(personaID),
+		userID:      strings.TrimSpace(userID),
 		isHost:      isHost,
 		stance:      StanceStanding,
 		updatedAt:   h.now().UnixMilli(),

@@ -1870,7 +1870,9 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
         val personaId = activePersonaId()
         viewModelScope.launch {
             runCatching {
-                SpaceApi.service().createRoom(SpaceCreateRequest(spaceDisplayName, personaId)).spaceBodyOrThrow()
+                SpaceApi.service().createRoom(
+                    SpaceCreateRequest(spaceDisplayName, personaId, preferences.spaceUserId())
+                ).spaceBodyOrThrow()
             }.onSuccess { response ->
                 enterSpaceRoom(response.roomId, response.selfId, response.code)
                 applySpaceSnapshot(response.snapshot)
@@ -1894,7 +1896,9 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
         val personaId = activePersonaId()
         viewModelScope.launch {
             runCatching {
-                SpaceApi.service().joinRoom(SpaceJoinRequest(code, spaceDisplayName, personaId)).spaceBodyOrThrow()
+                SpaceApi.service().joinRoom(
+                    SpaceJoinRequest(code, spaceDisplayName, personaId, preferences.spaceUserId())
+                ).spaceBodyOrThrow()
             }.onSuccess { response ->
                 enterSpaceRoom(response.roomId, response.selfId, response.code)
                 applySpaceSnapshot(response.snapshot)

@@ -641,3 +641,29 @@ func TestGeometryHelpers(t *testing.T) {
 		t.Fatalf("10cm 基线应判定无效且 quality=0: %#v", invalid)
 	}
 }
+
+// TestSingleAvatarPerUser 验证同一稳定用户同时只能有一个在场替身。
+func TestSingleAvatarPerUser(t *testing.T) {
+	h := newTestHub(t)
+
+	host, err := h.CreateRoomWithUser("小林", "hoshino", "install_a")
+	if err != nil {
+		t.Fatalf("创建房间失败: %v", err)
+	}
+	if _, err := h.JoinRoomWithUser(host.Code, "另一个入口", "luna", "install_a"); !errors.Is(err, ErrUserAlreadyDeployed) {
+		t.Fatalf("同一用户再次加入应被拒绝，实际 %v", err)
+	}
+
+	// 不同用户仍可正常加入。
+	if _, err := h.JoinRoomWithUser(host.Code, "阿澈", "luna", "install_b"); err != nil {
+		t.Fatalf("不同用户加入失败: %v", err)
+	}
+
+	// 原用户离开后可重新加入。
+	if err := h.LeaveRoom(host.RoomID, host.SelfID); err != nil {
+		t.Fatalf("离开房间失败: %v", err)
+	}
+	if _, err := h.JoinRoomWithUser(host.Code, "小林", "hoshino", "install_a"); err != nil {
+		t.Fatalf("离开后重新加入失败: %v", err)
+	}
+}
