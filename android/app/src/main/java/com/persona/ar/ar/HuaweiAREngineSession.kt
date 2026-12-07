@@ -1,0 +1,306 @@
+package com.persona.ar.ar
+
+import android.content.Context
+import android.util.Log
+import com.huawei.hiar.ARAnchor
+import com.huawei.hiar.ARConfigBase
+import com.huawei.hiar.AREnginesApk
+import com.huawei.hiar.ARFrame
+import com.huawei.hiar.ARHitResult
+import com.huawei.hiar.ARPlane
+import com.huawei.hiar.ARPose
+import com.huawei.hiar.ARSession
+import com.huawei.hiar.ARWorldTrackingConfig
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlin.math.abs
+import kotlin.math.asin
+import kotlin.math.atan
+import kotlin.math.atan2
+import kotlin.math.hypot
+import kotlin.math.sqrt
+
+/**
+ * 华为 AR Engine 空间追踪适配器。
+ *
+ * 只在设备已安装并支持 AR Engine 时启用；负责 ARSession 生命周期、
+ * 相机纹理绑定、相机位姿、平面/语义与命中结果到 [ARSpatialAnchor] 的映射。
+ * 非华为设备不会创建该类实例，继续使用 [UniversalSensorSurfaceTracker]。
+ */
+class HuaweiAREngineSession(private val context: Context) {
+
+    companion object {
+        private const val TAG = "HuaweiAREngine"
+
+        /** AR Engine 服务是否已安装且可用；不抛异常，供路由层安全判断。 */
+        fun isAvailable(context: Context): Boolean {
+            val ready = runCatching { AREnginesApk.isAREngineApkReady(context) }
+            Log.i(TAG, "isAvailable ctx=${context.javaClass.simpleName} ready=${ready.getOrNull()} err=${ready.exceptionOrNull()?.javaClass?.simpleName}")
+            return ready.getOrDefault(false)
+        }
+    }
+
+    private var session: ARSession? = null
+    private var anchor: ARAnchor? = null
+    private var lastFrame: ARFrame? = null
+    @Volatile private var pendingPlacement: FloatArray? = null
+    @Volatile private var cameraTextureReady = false
+    @Volatile private var sessionResumed = false
+    private var displayWidth = 1
+    private var displayHeight = 1
+    private var displayRotation = 0
+    private var frameCount = 0L
+
+    private val _spatialAnchor = MutableStateFlow(
+        ARSpatialAnchor(
+            trackerType = ARTrackerType.HUAWEI_AR_ENGINE,
+            planeTypeDescription = "华为 AR Engine"
+        )
+    )
+    val spatialAnchor: StateFlow<ARSpatialAnchor> = _spatialAnchor.asStateFlow()
+
+    private val _trackingStatus = MutableStateFlow(ARTrackingStatus.INITIALIZING)
+    val trackingStatus: StateFlow<ARTrackingStatus> = _trackingStatus.asStateFlow()
+
+    /** 主线程调用：创建并配置 ARSession。 */
+    fun start(): Boolean {
+        if (session != null) return true
+        return runCatching {
+            val ar = ARSession(context)
+            val config = ARWorldTrackingConfig(ar).apply {
+                planeFindingMode = ARConfigBase.PlaneFindingMode.HORIZONTAL_ONLY
+            }
+            ar.configure(config)
+            session = ar
+            _trackingStatus.value = ARTrackingStatus.SEARCHING_PLANE
+            true
+        }.onFailure { Log.e(TAG, "ARSession create failed", it) }.getOrDefault(false)
+    }
+
+    /**
+     * GL 线程创建相机纹理后回调主线程：绑定相机纹理并 resume。
+     * AR Engine 与 CameraX 不能同时占用相机，因此华为路径必须由 AR Engine 提供纹理。
+     */
+    fun attachCameraTexture(textureId: Int, width: Int, height: Int, rotation: Int): Boolean {
+        val ar = session ?: return false
+        displayWidth = width.coerceAtLeast(1)
+        displayHeight = height.coerceAtLeast(1)
+        displayRotation = rotation
+        return runCatching {
+            ar.setCameraTextureName(textureId)
+            ar.setDisplayGeometry(displayRotation, displayWidth, displayHeight)
+            // surface 重建时会再次 attach；此时 session 已 resume，不能重复 resume。
+            if (!sessionResumed) {
+                ar.resume()
+                sessionResumed = true
+            }
+            cameraTextureReady = true
+            Log.i(TAG, "camera texture attached ${displayWidth}x${displayHeight} rotation=$displayRotation resumed=$sessionResumed")
+            true
+        }.onFailure { Log.e(TAG, "attach camera texture failed", it) }.getOrDefault(false)
+    }
+
+    fun onResume() {
+        if (!cameraTextureReady || sessionResumed) return
+        runCatching {
+            session?.resume()
+            sessionResumed = true
+        }.onFailure { Log.e(TAG, "resume failed", it) }
+    }
+
+    fun onPause() {
+        runCatching { session?.pause() }.onFailure { Log.e(TAG, "pause failed", it) }
+        sessionResumed = false
+    }
+
+    fun onDestroy() {
+        runCatching { anchor?.detach() }
+        anchor = null
+        runCatching { session?.stop() }
+        session = null
+        cameraTextureReady = false
+        sessionResumed = false
+    }
+
+    /** GL 线程调用：更新相机纹理/位姿，并处理挂起的放置请求。 */
+    fun update(width: Int, height: Int, rotation: Int, cameraTextureId: Int): ARFrame? {
+        val safeW = width.coerceAtLeast(1)
+        val safeH = height.coerceAtLeast(1)
+        val geometryChanged = safeW != displayWidth || safeH != displayHeight || rotation != displayRotation
+        displayWidth = safeW
+        displayHeight = safeH
+        displayRotation = rotation
+        val ar = session ?: return null
+        return runCatching {
+            // AR Engine 文档要求 camera texture 在 GL 线程每帧绑定后再 update；
+            // 但 setDisplayGeometry 只在尺寸/旋转变化时调用，避免每帧重置内部跟踪状态。
+            ar.setCameraTextureName(cameraTextureId)
+            if (geometryChanged) ar.setDisplayGeometry(displayRotation, displayWidth, displayHeight)
+            val frame = ar.update()
+            lastFrame = frame
+            pendingPlacement?.let {
+                pendingPlacement = null
+                placeLocked(frame, it[0], it[1])
+            }
+            publishLocked(frame)
+            frame
+        }.onFailure { Log.e(TAG, "frame update failed", it) }.getOrNull()
+    }
+
+    /** UI 线程调用：请求在下一帧做命中检测并锚定。 */
+    fun requestPlacement(screenX: Float, screenY: Float) {
+        pendingPlacement = floatArrayOf(screenX.coerceIn(0f, 1f), screenY.coerceIn(0f, 1f))
+    }
+
+    fun resetAnchor() {
+        runCatching { anchor?.detach() }
+        anchor = null
+        _spatialAnchor.value = _spatialAnchor.value.copy(
+            isAnchored = false,
+            isWorldAnchored = false,
+            planeTypeDescription = "华为 AR Engine 待放置"
+        )
+        _trackingStatus.value = ARTrackingStatus.PLANE_DETECTED
+    }
+
+    fun updateScale(scaleMultiplier: Float) {
+        val next = (_spatialAnchor.value.scaleFactor * scaleMultiplier).coerceIn(0.4f, 2.2f)
+        _spatialAnchor.value = _spatialAnchor.value.copy(scaleFactor = next)
+    }
+
+    fun updateRotation(yawDeltaDegree: Float) {
+        val next = (_spatialAnchor.value.rotationYaw + yawDeltaDegree) % 360f
+        _spatialAnchor.value = _spatialAnchor.value.copy(rotationYaw = next)
+    }
+
+    fun updateSkeletonStance(stance: com.persona.ar.character.skeleton.SkeletonStance) {
+        _spatialAnchor.value = _spatialAnchor.value.copy(skeletonStance = stance)
+    }
+
+    private fun placeLocked(frame: ARFrame, xNorm: Float, yNorm: Float) {
+        val hitList = runCatching {
+            frame.hitTest(xNorm * displayWidth, yNorm * displayHeight)
+        }.getOrDefault(emptyList())
+        val horizontal = hitList.firstOrNull { hit ->
+            val plane = hit.trackable as? ARPlane ?: return@firstOrNull false
+            plane.type == ARPlane.PlaneType.HORIZONTAL_UPWARD_FACING &&
+                runCatching { plane.isPoseInPolygon(hit.hitPose) }.getOrDefault(true)
+        }
+        val hit = horizontal ?: hitList.firstOrNull()
+        if (hit == null) return
+        runCatching { anchor?.detach() }
+        anchor = hit.createAnchor()
+        Log.i(TAG, "anchor created id=${anchor?.id} distance=${hit.distance}")
+        publishLocked(frame)
+    }
+
+    private fun publishLocked(frame: ARFrame) {
+        val camera = frame.camera
+        val pose = camera.displayOrientedPose
+        val camPos = pose.translationOrZero()
+        val right = pose.xAxisOrIdentity()
+        val up = pose.yAxisOrIdentity()
+        val back = pose.zAxisOrIdentity()
+        val forward = floatArrayOf(-back[0], -back[1], -back[2])
+        SpatialMath3D.normalize3(right)
+        SpatialMath3D.normalize3(up)
+        SpatialMath3D.normalize3(forward)
+
+        val aspect = displayWidth.toFloat() / displayHeight.toFloat().coerceAtLeast(1f)
+        val fov = runCatching {
+            val m = FloatArray(16)
+            camera.getProjectionMatrix(m, 0, 0.1f, 100f)
+            val cot = m[5]
+            if (abs(cot) > 1e-4f) Math.toDegrees(2.0 * atan(1.0 / cot.toDouble())).toFloat() else 62f
+        }.getOrDefault(62f).coerceIn(35f, 88f)
+
+        val anchorPose = anchor?.pose
+        val world = anchorPose?.translationOrZero() ?: run {
+            floatArrayOf(camPos[0] + forward[0] * 0.65f, camPos[1] + forward[1] * 0.65f, camPos[2] + forward[2] * 0.65f)
+        }
+        val inView = runCatching {
+            val out = FloatArray(3)
+            SpatialMath3D.projectWorldToScreen(
+                world[0], world[1] + SpatialMath3D.MODEL_CENTER_HEIGHT_METERS, world[2],
+                camPos[0], camPos[1], camPos[2], right, up, forward, fov, aspect, out
+            )
+        }.getOrDefault(false)
+        val screen = FloatArray(3)
+        runCatching {
+            SpatialMath3D.projectWorldToScreen(
+                world[0], world[1], world[2],
+                camPos[0], camPos[1], camPos[2], right, up, forward, fov, aspect, screen
+            )
+        }
+        val angles = FloatArray(2)
+        SpatialMath3D.computeViewDirectionAngles(
+            world[0], world[1] + SpatialMath3D.MODEL_CENTER_HEIGHT_METERS, world[2],
+            camPos[0], camPos[1], camPos[2], right, up, forward, angles
+        )
+        val dx = world[0] - camPos[0]
+        val dy = world[1] - camPos[1]
+        val dz = world[2] - camPos[2]
+        val distance = sqrt(dx * dx + dy * dy + dz * dz).coerceIn(0.10f, 8f)
+        val horizontal = hypot(dx.toDouble(), dz.toDouble()).toFloat()
+        val planes = runCatching { frame.let { session?.getAllPlanes() ?: emptyList() } }.getOrDefault(emptyList())
+        val planeLabel = planes.firstOrNull { p ->
+            anchorPose != null && runCatching { p.isPoseInPolygon(anchorPose) }.getOrDefault(false)
+        }?.label ?: planes.firstOrNull()?.label
+        val newStatus = when {
+            camera.trackingState != com.huawei.hiar.ARTrackable.TrackingState.TRACKING -> ARTrackingStatus.TRACKING_LOST
+            anchor != null -> ARTrackingStatus.ANCHORED
+            planes.isNotEmpty() -> ARTrackingStatus.PLANE_DETECTED
+            else -> ARTrackingStatus.SEARCHING_PLANE
+        }
+        _trackingStatus.value = newStatus
+        _spatialAnchor.value = _spatialAnchor.value.copy(
+            trackerType = ARTrackerType.HUAWEI_AR_ENGINE,
+            isAnchored = anchor != null,
+            isWorldAnchored = anchor != null,
+            worldAnchorX = world[0],
+            worldAnchorY = world[1],
+            worldAnchorZ = world[2],
+            cameraPosX = camPos[0],
+            cameraPosY = camPos[1],
+            cameraPosZ = camPos[2],
+            cameraRightX = right[0], cameraRightY = right[1], cameraRightZ = right[2],
+            cameraUpX = up[0], cameraUpY = up[1], cameraUpZ = up[2],
+            cameraForwardX = forward[0], cameraForwardY = forward[1], cameraForwardZ = forward[2],
+            effectiveVerticalFovDegrees = fov,
+            cameraAspect = aspect,
+            screenX = screen[0].coerceIn(0f, 1f),
+            screenY = screen[1].coerceIn(0f, 1f),
+            distanceMeters = distance,
+            horizontalDistanceMeters = horizontal,
+            bearingDegrees = angles[0],
+            azimuthDeltaDegrees = angles[0],
+            elevationDegrees = angles[1],
+            isInView = inView,
+            cameraPitchDegrees = Math.toDegrees(asin(-forward[1].toDouble())).toFloat(),
+            planeTypeDescription = planeLabel.toChineseDescription(anchor != null),
+            deskTextureConfidence = 1f,
+            visualTrackingConfidence = if (camera.trackingState == com.huawei.hiar.ARTrackable.TrackingState.TRACKING) 1f else 0f
+        )
+    }
+
+    private fun ARPose.translationOrZero(): FloatArray = floatArrayOf(tx(), ty(), tz())
+    private fun ARPose.xAxisOrIdentity(): FloatArray = runCatching { getXAxis() }.getOrDefault(floatArrayOf(1f, 0f, 0f))
+    private fun ARPose.yAxisOrIdentity(): FloatArray = runCatching { getYAxis() }.getOrDefault(floatArrayOf(0f, 1f, 0f))
+    private fun ARPose.zAxisOrIdentity(): FloatArray = runCatching { getZAxis() }.getOrDefault(floatArrayOf(0f, 0f, 1f))
+
+    private fun ARPlane.SemanticPlaneLabel?.toChineseDescription(anchored: Boolean): String {
+        val label = when (this) {
+            ARPlane.SemanticPlaneLabel.PLANE_TABLE -> "桌面"
+            ARPlane.SemanticPlaneLabel.PLANE_FLOOR -> "地面"
+            ARPlane.SemanticPlaneLabel.PLANE_SEAT -> "座椅面"
+            ARPlane.SemanticPlaneLabel.PLANE_WALL -> "墙面"
+            ARPlane.SemanticPlaneLabel.PLANE_CEILING -> "天花板"
+            ARPlane.SemanticPlaneLabel.PLANE_DOOR -> "门面"
+            ARPlane.SemanticPlaneLabel.PLANE_WINDOW -> "窗面"
+            ARPlane.SemanticPlaneLabel.PLANE_BED -> "床面"
+            else -> "平面"
+        }
+        return "华为 AR Engine · $label" + if (anchored) "（已锚定）" else ""
+    }
+}

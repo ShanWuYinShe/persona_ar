@@ -9,7 +9,9 @@ enum class ARTrackerType(val displayName: String, val gmsRequired: Boolean) {
     /** 视觉-惯性 6DoF 空间追踪器 (基于 IMU 融合与稀疏光流锚点重投影，零 GMS 依赖，全机型离线可用) */
     UNIVERSAL_SENSOR("视觉惯性 6DoF 追踪 (零 GMS)", false),
     /** Google ARCore 官方 SLAM 引擎 (需 Google Play AR 服务支持) */
-    GOOGLE_ARCORE("Google ARCore (需 GMS)", true)
+    GOOGLE_ARCORE("Google ARCore (需 GMS)", true),
+    /** 华为 AR Engine 官方 SLAM 引擎 (华为设备专用，不依赖 GMS) */
+    HUAWEI_AR_ENGINE("华为 AR Engine", false)
 }
 
 /**

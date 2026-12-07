@@ -132,6 +132,8 @@ dependencies {
 
     // Google ARCore (用于 3D 真实平面检测与空间锚定)
     implementation("com.google.ar:core:1.44.0")
+    // 华为设备专用：AR Engine 3.0.0.11 兼容设备端 3.11.0 服务；新版 4.x 需要 4.0.4.100+
+    implementation("com.huawei.hms:arenginesdk:3.0.0.11")
 
     // Google Filament 真 3D 渲染引擎：离线 PBR 着色、方向光阴影贴图、SSAO、透明 SwapChain 叠加相机画面（纯端侧，零 GMS）
     // 1.81.0 依赖 kotlin-stdlib 2.4.0，与本项目 Kotlin 2.4.21 的 metadata 版本兼容（1.76 之前的版本为纯 Java 绑定）

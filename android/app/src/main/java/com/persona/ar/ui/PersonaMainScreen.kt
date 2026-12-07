@@ -41,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.persona.ar.ar.CameraXView
+import com.persona.ar.ar.HuaweiAREngineCameraView
 import com.persona.ar.character.Character3DRenderer
 import com.persona.ar.character.skeleton.SkeletonStance
 import com.persona.ar.ui.components.ChatOverlay
@@ -132,30 +133,38 @@ fun PersonaMainScreen(
         var figureFrameProvider by remember { mutableStateOf<(() -> android.graphics.Bitmap?)?>(null) }
 
         if (hasCameraPermission) {
-            CameraXView(
-                modifier = Modifier.fillMaxSize(),
-                focusAnchorNormX = uiState.spatialAnchor.screenX,
-                focusAnchorNormY = uiState.spatialAnchor.screenY,
-                isAnchored = uiState.spatialAnchor.isAnchored,
-                isDragging = uiState.spatialAnchor.isDragging,
-                resetFeaturesSignal = uiState.resetFeaturesSignal,
-                isFocusTriggered = uiState.spatialAnchor.isCameraFocusing,
-                imuBasisProvider = { r, u, f -> viewModel.snapshotImuWorldBasis(r, u, f) },
-                onVisualAnchorObserved = { obs, r, u, f -> viewModel.onVisualAnchorObserved(obs, r, u, f) },
-                onCameraIntrinsicsChanged = { effFov, aspect -> viewModel.onCameraIntrinsicsChanged(effFov, aspect) },
-                onFocusStateChanged = { isFocusing ->
-                    viewModel.onCameraFocusStateChanged(isFocusing)
-                },
-                onEnvironmentLightChanged = { lum, isLow ->
-                    viewModel.onEnvironmentalLightChanged(lum, isLow)
-                },
-                onOpticalProfileChanged = { profile ->
-                    viewModel.onOpticalProfileChanged(profile)
-                },
-                onFrameCaptureReady = { provider ->
-                    cameraFrameProvider = provider
-                }
-            )
+            if (viewModel.isHuaweiEngineAvailable) {
+                HuaweiAREngineCameraView(
+                    modifier = Modifier.fillMaxSize(),
+                    onSessionReady = { session -> viewModel.onHuaweiSessionReady(session) },
+                    onSessionDisposed = { viewModel.onHuaweiSessionReleased() }
+                )
+            } else {
+                CameraXView(
+                    modifier = Modifier.fillMaxSize(),
+                    focusAnchorNormX = uiState.spatialAnchor.screenX,
+                    focusAnchorNormY = uiState.spatialAnchor.screenY,
+                    isAnchored = uiState.spatialAnchor.isAnchored,
+                    isDragging = uiState.spatialAnchor.isDragging,
+                    resetFeaturesSignal = uiState.resetFeaturesSignal,
+                    isFocusTriggered = uiState.spatialAnchor.isCameraFocusing,
+                    imuBasisProvider = { r, u, f -> viewModel.snapshotImuWorldBasis(r, u, f) },
+                    onVisualAnchorObserved = { obs, r, u, f -> viewModel.onVisualAnchorObserved(obs, r, u, f) },
+                    onCameraIntrinsicsChanged = { effFov, aspect -> viewModel.onCameraIntrinsicsChanged(effFov, aspect) },
+                    onFocusStateChanged = { isFocusing ->
+                        viewModel.onCameraFocusStateChanged(isFocusing)
+                    },
+                    onEnvironmentLightChanged = { lum, isLow ->
+                        viewModel.onEnvironmentalLightChanged(lum, isLow)
+                    },
+                    onOpticalProfileChanged = { profile ->
+                        viewModel.onOpticalProfileChanged(profile)
+                    },
+                    onFrameCaptureReady = { provider ->
+                        cameraFrameProvider = provider
+                    }
+                )
+            }
         } else {
             Box(
                 modifier = Modifier

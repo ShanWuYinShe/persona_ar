@@ -11,6 +11,7 @@
 - AGP 9 起 Kotlin 编译内置于 AGP：模块**不再**应用 `org.jetbrains.kotlin.android`；Kotlin 版本由根 `build.gradle.kts` 的 `buildscript { classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.21") }` 指定。
 - `buildFeatures.compose = true` 时**必须**应用 `org.jetbrains.kotlin.plugin.compose`（版本与 KGP 一致）；不再使用 `kotlinCompilerExtensionVersion` / `kotlinOptions`，jvmTarget 跟随 `compileOptions.targetCompatibility`。
 - `compileSdk = 37`：Filament 1.81 的 AAR 声明 `minCompileSdk=37`；SDK 仓库只发布次版本命名的 `platforms;android-37.0`（无 `platforms;android-37`），故 AGP 需 ≥ 8.9，CI 需显式 `sdkmanager --install platforms;android-37.0`。
+- App 固定竖屏：`MainActivity` 使用 `screenOrientation="portrait"`，并保留 `orientation|screenSize|screenLayout|keyboardHidden` 的 `configChanges`，旋转屏幕时 Activity 不重建、界面方向不变；华为 AR Engine 的 display rotation 恒为 0，相机背景 UV 只做水平翻转（`vUv = vec2(1.0 - aUv.x, aUv.y)`），不要翻 v（会上下颠倒）；真机用可读文字截图核对。
 
 ## 3D 手办渲染管线（Filament）
 - 渲染层：`com.persona.ar.character.filament` — `FilamentEngineHolder`（进程级 Engine）、`FigureScene`（每视图场景/相机/双光源/IBL/接触阴影）、`FilamentFigureView`（Compose + TextureView + Choreographer 渲染循环 + GPU 拾取）。
