@@ -12,6 +12,7 @@
 - **真 3D 手办空间引擎 (Filament + 全动作骨骼 + 6DoF 视觉惯性追踪)**：
   - 离线 Filament PBR 渲染 VRM 手办：世界坐标系方向光真实投射 PCSS 柔和接触阴影、6 方向环境光实时更新 2-Band IBL 球谐与环境反射立方体贴图、相机同轴柔光补光与按环境照度自动 EV100 曝光。
   - **视觉-惯性 6DoF 360° 空间定位**：零 GMS 依赖的 `UniversalSensorSurfaceTracker` 融合 `GAME_ROTATION_VECTOR` 重力校平与关键帧锁定 2 点 RANSAC 稀疏光流追踪，静止持握零漂移、拿着手机绕模型走动 360° 可稳定观察正面、侧面与背面。
+  - **华为 AR Engine 官方 SLAM（华为设备）**：设备端安装并启用华为 AR Engine 服务时，自动改用官方的 6DoF 位姿、水平平面与 `hitTest` 空间锚定，相机画面由 AR Engine 直接输出（App 固定竖屏，相机 UV 水平翻转），非华为设备保持零 GMS 的自研路径。
   - **桌面平面地标 6DoF 可复现定位**：锚定后把关键帧稀疏光流特征反投影到桌面平面形成固定 3D 地标，之后每帧用「已知 IMU 旋转 + 地标屏幕观测」线性解算相机三维位置；相机位置不再依赖帧间尺度递推累计，因此手机沿同一轨迹往返会回到同一视角，拖拽模型后也不会漂回。纯数学由 `PlanarPoseSolver` 与 JVM 回归测试覆盖（圆弧去返后相机位置、模型投影均回到起点）。
   - **出画精确方位箭头**：模型离开视野时，屏幕边缘箭头按相机**视空间**实时方位/仰角指向模型（画面中心为 0°，倾斜手机时不会把上方误报成下方），显示「右前方 37.4°」、距离与一位小数仰角（略高/略低于视线）；目标点取模型视觉中心（脚底上方 11cm），距离仍按脚底锚点。
   - **射线-桌面求交精准拖拽**：单指拖拽严格沿着物理桌面水平面射线求交重定位，指哪拖到哪，松手稳停、零回弹。
@@ -52,7 +53,7 @@ persona_ar/
 ├── android/                     # Android AR 客户端
 │   ├── app/src/main/
 │   │   ├── java/com/persona/ar/
-│   │   │   ├── ar/             # 6DoF 视觉惯性追踪、CameraX 真实内参/光学探针、ARCore 可选适配
+│   │   │   ├── ar/             # 6DoF 追踪（自研 / ARCore / 华为 AR Engine）、CameraX 内参与光学探针
 │   │   │   ├── audio/          # 音频播放、TTS 兜底与口型振幅采样、麦克风拾音
 │   │   │   ├── character/      # 纯 3D Filament 渲染管线、骨骼动画、VRM 表情与漫画 VFX
 │   │   │   ├── data/           # 数据模型、Retrofit API Client、Repository
@@ -114,6 +115,8 @@ go run ./cmd/server
 2. 选择运行设备（**真机优先**）：
    - 先枚举设备：`adb devices -l` 中只有状态为 `device` 的设备可用；选中后所有命令固定加 `-s <serial>`。完整设备判定流程见用户级 skill `android-emulator-debug`。
    - 本项目 **ARCore 是可选能力**：`AndroidManifest.xml` 中 `android.hardware.camera.ar` 声明 `required="false"`、`com.google.ar.core` 元数据为 `optional`，依赖 `com.google.ar:core`（版本见 `android/app/build.gradle.kts`）。设备有可用 ARCore 时走物理平面检测与空间锚定，否则自动使用基于 IMU 与稀疏光流的通用 6DoF 空间追踪器，纯 3D 手办与环绕观察照常运行。
+   - 空间追踪按 **ARCore → 华为 AR Engine → 自研 `UniversalSensorSurfaceTracker`** 的顺序选择：华为设备且设备端 AR Engine 服务可用时走官方 SLAM（logcat 打印 `HuaweiAREngine: route huawei=true`），依赖 `com.huawei.hms:arenginesdk`（版本见 `android/app/build.gradle.kts`，需与设备端 AR Engine 服务版本匹配）。
+   - **华为 AR Engine 的平面/锚定验收**：点击桌面应命中水平向上平面（logcat `anchor created ... distance=`），无水平平面时不会把模型锚到墙面；拖拽沿桌面平面重定位、松手后用 `createAnchor` 固定。华为路径不依赖 GMS，可在无 GMS 的华为真机上完整验收。
    - 因此 **ARCore 物理平面 / 空间锚定必须在支持 ARCore 的真机上验收**：`adb -s <serial> shell pm list features | grep android.hardware.camera.ar` 有输出，且设备可用 Google Play AR 服务（应用内由 `ArCoreApk.checkAvailability()` 判定，降级时 logcat 会打印 `ARSessionManager` 的 Universal Sensor 日志）。其余部分（Filament 3D 渲染与光影融合、动作表情、6DoF 视觉惯性追踪与拖拽、语音交互）普通真机满足 API 26+ 与 ABI 匹配即可验证；无 ARCore 的真机只能验证这些降级路径。
    - 没有符合条件的真机时才用模拟器（推荐 API 26+），并记录原因；模拟器只能验证非 AR 部分，虚拟相机与模拟传感器画面不能替代真机 AR 透视与空间追踪结论。
 3. 运行构建：
