@@ -18,6 +18,9 @@ import kotlin.math.tan
  */
 object SpatialMath3D {
 
+    /** 手办默认全高 22cm；出画方向/仰角按模型视觉中心（脚底上方 11cm）计算，避免只指向脚底。 */
+    const val MODEL_CENTER_HEIGHT_METERS = 0.11f
+
     /**
      * 将屏幕归一化坐标 `(screenX, screenY)` 映射到 CameraX `ImageAnalysis` 原始传感器缓冲区归一化坐标 `(u, v)`。
      * 严格处理：
@@ -383,6 +386,39 @@ object SpatialMath3D {
         val vx = dx * camRight[0] + dy * camRight[1] + dz * camRight[2]
         val vz = dx * camForward[0] + dy * camForward[1] + dz * camForward[2]
         return Math.toDegrees(atan2(vx.toDouble(), vz.toDouble())).toFloat()
+    }
+
+    /**
+     * 相机**视空间**的实时方向角：把相机→目标向量投影到当前相机 right/up/forward 基。
+     * - bearing：相对画面中心的水平角，正=右侧、负=左侧（|bearing|>90° 表示目标在身后）；
+     * - elevation：相对画面中心的仰角，正=画面中心上方、负=下方，0=画面正中。
+     *
+     * 与 atan2(dy, 水平距离) 的「世界水平仰角」不同：手机俯仰/侧倾时以当前画面中心为 0°，
+     * 因此目标在屏幕上位于上方时 elevation 一定为正，箭头和文案不会反向上/下。
+     * 输出写入 [outAngles]：`[bearingDegrees, elevationDegrees]`。
+     */
+    fun computeViewDirectionAngles(
+        targetX: Float,
+        targetY: Float,
+        targetZ: Float,
+        camPosX: Float,
+        camPosY: Float,
+        camPosZ: Float,
+        camRight: FloatArray,
+        camUp: FloatArray,
+        camForward: FloatArray,
+        outAngles: FloatArray
+    ) {
+        if (outAngles.size < 2) return
+        val dx = targetX - camPosX
+        val dy = targetY - camPosY
+        val dz = targetZ - camPosZ
+        val viewX = dx * camRight[0] + dy * camRight[1] + dz * camRight[2]
+        val viewY = dx * camUp[0] + dy * camUp[1] + dz * camUp[2]
+        val viewZ = dx * camForward[0] + dy * camForward[1] + dz * camForward[2]
+        val viewHorizontal = sqrt(viewX * viewX + viewZ * viewZ)
+        outAngles[0] = Math.toDegrees(atan2(viewX.toDouble(), viewZ.toDouble())).toFloat()
+        outAngles[1] = Math.toDegrees(atan2(viewY.toDouble(), viewHorizontal.toDouble())).toFloat()
     }
 
     /**

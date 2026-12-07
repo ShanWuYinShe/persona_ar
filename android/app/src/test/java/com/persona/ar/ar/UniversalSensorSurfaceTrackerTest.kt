@@ -218,6 +218,32 @@ class UniversalSensorSurfaceTrackerTest {
     }
 
     @Test
+    fun `direction elevation follows camera view center when phone tilts down`() {
+        val tracker = UniversalSensorSurfaceTracker(fakeContext)
+        tracker.updateCameraIntrinsics(62f, 1080f / 2340f)
+        val p = Math.toRadians(35.0).toFloat()
+        val cp = kotlin.math.cos(p)
+        val sp = kotlin.math.sin(p)
+        val tiltedNorth = floatArrayOf(
+            1f, 0f, 0f,
+            0f, sp, -cp,
+            0f, cp, sp
+        )
+        repeat(40) { tracker.applyOrientationFilter(tiltedNorth, 0f, 35f, 0f) }
+        // 把脚底锚点放在画面正中：相机俯视时脚底在视空间仰角 0°，
+        // 但 22cm 模型中心在画面中心上方；旧的世界水平仰角会给出负数（提示「下方」），新实现必须为正。
+        tracker.anchorToDesktop(0.5f, 0.5f)
+        // 锚定后推进一帧 IMU，走与真机相同的 emitProjectedStateLocked 路径
+        tracker.applyOrientationFilter(tiltedNorth, 0f, 35f, 0f)
+        val anchor = tracker.spatialAnchor.value
+        assertTrue(
+            "相机俯视时模型中心应高于画面中心，实际 elevation=${anchor.elevationDegrees}",
+            anchor.elevationDegrees > 0f
+        )
+        assertEquals(0f, anchor.bearingDegrees, 1.5f)
+    }
+
+    @Test
     fun `stationary noisy visual observations over 300 frames do not shrink or drift anchor`() {
         val tracker = UniversalSensorSurfaceTracker(fakeContext)
         tracker.updateCameraIntrinsics(62f, 1080f / 2340f)

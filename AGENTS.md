@@ -26,7 +26,7 @@
 - 动作时序：时长统一定义在 `ActionTiming`；`PersonaViewModel` 以 `System.nanoTime()` 记录动作开始时刻，`FigureScene` 用 Choreographer 帧时间计算进度，动作播完自动回落 IDLE。设置页「3D 动作演出预览」是所有动作的真机回归入口。
 - 3D 蒙皮/表情/动作相关改动必须在 JVM 单测（`android/app/src/test/.../animation`）覆盖纯数学与动画曲线，`./gradlew :app:testDebugUnitTest` 全绿；CI 已加入该任务。
 - **桌面平面地标 6DoF 定位**（`ar/PlanarPoseSolver.kt`）：`KeyframeVisualTracker` 输出关键帧 RANSAC 内点特征，`UniversalSensorSurfaceTracker` 在换帧时用当前位姿把关键帧特征反投影到桌面平面（`SpatialMath3D.backProjectScreenToPlane`）建立固定 3D 地标；之后每帧用 `C × d = X × d` 线性最小二乘解相机位置，不依赖帧间尺度递推。改动必须保留「无特征观测回退旧射线-尺度融合」的兼容路径，并通过 `PlanarPoseSolverTest` 与 `UniversalSensorSurfaceTrackerTest` 的往返轨迹回归（沿圆弧去返后相机位置与模型投影回到起点）。
-- **出画方位箭头**（`ui/components/SpatialDirectionIndicator.kt`）：`ARSpatialAnchor` 提供 `bearingDegrees`/`elevationDegrees`/`horizontalDistanceMeters`，箭头按真实 3D 方位沿屏幕安全椭圆指向模型，显示 8 扇区方位、距离与仰角；组件不拦截触摸，旧「左/右 + 度数」提示不得重新出现。
+- **出画方位箭头**（`ui/components/SpatialDirectionIndicator.kt`）：`ARSpatialAnchor` 的 `bearingDegrees`/`elevationDegrees` 必须由 `SpatialMath3D.computeViewDirectionAngles` 按当前相机 `right/up/forward` 基计算，**画面中心为 0°**（不是世界水平仰角）；目标点取模型视觉中心（脚底上方 `SpatialMath3D.MODEL_CENTER_HEIGHT_METERS = 0.11m`），距离仍按脚底锚点。手机俯仰/侧倾时仰角正负必须跟随屏幕：目标在画面中心上方显示「略高于视线」，不得因世界水平角反成「下方」。角度文案保留一位小数；箭头 `uy = -sin(elevation)`，不要再用固定 1.35 倍夸张系数。组件不拦截触摸，旧「左/右 + 度数」提示不得重新出现。
 
 ## 共享物理空间（Space）
 - 服务端位于 `server/internal/space`，路由前缀 `/api/v1/space`：创建/加入/离开房间、两点评分校准、位姿 WS 广播（10Hz 节流）与成员互动转发；房间数据为内存态，空房 TTL 回收。
