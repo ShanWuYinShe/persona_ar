@@ -131,11 +131,11 @@ precision mediump float; varying vec2 vUv; uniform samplerExternalOES uTexture; 
         width = w.coerceAtLeast(1)
         height = h.coerceAtLeast(1)
         GLES20.glViewport(0, 0, w, h)
-        if (!cameraTextureAttached) {
-            mainHandler.post {
-                // App 固定竖屏：AR Engine display rotation 恒为 0，不跟随系统传感器旋转。
-                cameraTextureAttached = session.attachCameraTexture(cameraTextureId, width, height, 0)
-            }
+        // 每次 surface 变化都重新绑定：熄屏/回前台时 surface 可能重建但 GL 上下文仍保留，
+        // 只在首次 attach 会漏掉 “已暂停但纹理已存在” 的恢复路径，导致回来一直黑屏。
+        mainHandler.post {
+            // App 固定竖屏：AR Engine display rotation 恒为 0，不跟随系统传感器旋转。
+            cameraTextureAttached = session.attachCameraTexture(cameraTextureId, width, height, 0)
         }
     }
 
