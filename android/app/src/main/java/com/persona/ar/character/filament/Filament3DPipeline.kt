@@ -6,6 +6,7 @@ import com.google.android.filament.utils.Utils
 import com.persona.ar.character.skeleton.SkeletonStance
 import com.persona.ar.data.model.ActionType
 import com.persona.ar.data.model.EmotionType
+import com.persona.ar.data.model.PersonaModelManifest
 import com.persona.ar.data.model.TouchPart
 
 /**
@@ -81,8 +82,38 @@ data class FigureFrameState(
     val effectiveVerticalFovDegrees: Float = 62f,
     val isInView: Boolean = true,
     val azimuthDeltaDegrees: Float = 0f,
+    /** 附近其他用户的 3D 替身（最多 [MAX_REMOTE_FIGURES] 个；同场景渲染，不创建额外 Filament 场景） */
+    val remoteFigures: List<RemoteFigureSpec> = emptyList(),
     val timeNanos: Long = 0L
 )
+
+/** 远端替身的纯数据快照：UI 从共享空间位姿换算后传入场景，场景只负责 3D 呈现。 */
+data class RemoteFigureSpec(
+    val id: String,
+    /** 资产身份：persona + 版本 + 色板；变化时必须重新加载/风格化 GLB */
+    val assetKey: String,
+    val modelAssetPath: String = "models/hoshino/figure.glb",
+    val manifest: PersonaModelManifest? = null,
+    val worldX: Float = 0f,
+    val worldY: Float = -0.12f,
+    val worldZ: Float = -1.5f,
+    val yawDegrees: Float = 0f,
+    val stance: SkeletonStance = SkeletonStance.STANDING,
+    val action: ActionType = ActionType.IDLE,
+    val actionStartedAtNanos: Long = 0L,
+    val inView: Boolean = true
+)
+
+/** 场景向 IO 层请求加载的远端资产（UTF-8 路径 + 风格化 manifest）。 */
+data class RemoteAssetRequest(
+    val id: String,
+    val assetKey: String,
+    val modelAssetPath: String,
+    val manifest: PersonaModelManifest?
+)
+
+/** 附近 3D 替身上限：超过后只保留名牌/方位，避免多角色蒙皮与 PBR 材质拖垮老机型。 */
+const val MAX_REMOTE_FIGURES = 2
 
 /**
  * 进程级 Filament Engine 持有者：原生库初始化一次、Engine 创建一次，所有 FigureScene 实例共享。

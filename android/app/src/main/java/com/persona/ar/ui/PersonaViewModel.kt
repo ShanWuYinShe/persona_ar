@@ -41,6 +41,7 @@ import com.persona.ar.data.model.MessageSender
 import com.persona.ar.data.model.PersonaModelManifest
 import com.persona.ar.data.model.LLMConfigRequest
 import com.persona.ar.data.model.TouchPart
+import com.persona.ar.ar.SpatialMath3D
 import com.persona.ar.data.model.VoiceMode
 import com.persona.ar.data.preferences.PersonaPreferences
 import com.persona.ar.data.preferences.PersonaSettingsCodec
@@ -1756,14 +1757,41 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
             .sortedBy { it.distanceMeters }
     }
 
+    /**
+     * 附近成员的距离/方位必须按「本机相机 → 对方替身」计算，而不是两个锚点之间的房间距离；
+     * 否则会出现房间面板显示「正后方 164°」、AR 名牌却显示「正前方 10°」的严重错位。
+     */
     private fun withLocalNeighborMetrics(participants: List<SpaceParticipant>): List<SpaceParticipant> {
-        if (!selfRoomPoseValid) return participants
+        val t = _uiState.value.spaceState.transform ?: spaceTransform ?: return participants
+        if (!t.valid) return participants
+        val anchor = _uiState.value.spatialAnchor
+        if (!anchor.isAnchored || !anchor.isWorldAnchored) return participants
+        val right = floatArrayOf(anchor.cameraRightX, anchor.cameraRightY, anchor.cameraRightZ)
+        val forward = floatArrayOf(anchor.cameraForwardX, anchor.cameraForwardY, anchor.cameraForwardZ)
         return participants.map { p ->
-            if (p.id == spaceSelfId || p.updatedAt <= 0) p
-            else p.copy(
-                distanceMeters = SpaceMath.distanceMeters(selfRoomX, selfRoomZ, p.x, p.z),
-                bearingDegrees = SpaceMath.bearingDegrees(selfRoomX, selfRoomZ, selfRoomYaw, p.x, p.z)
-            )
+            if (p.id == spaceSelfId || p.updatedAt <= 0) {
+                p
+            } else {
+                val (localX, localZ, _) = SpaceMath.roomToLocal(t, p.x, p.z, p.yaw)
+                val wx = localX.toFloat()
+                val wz = localZ.toFloat()
+                val wy = anchor.worldAnchorY
+                val dx = wx - anchor.cameraPosX
+                val dy = wy - anchor.cameraPosY
+                val dz = wz - anchor.cameraPosZ
+                val distance = kotlin.math.sqrt(dx * dx + dy * dy + dz * dz).coerceIn(0.05f, 20f)
+                val bearing = SpatialMath3D.computeAzimuthDeltaDegrees(
+                    wx,
+                    wy + 0.11f,
+                    wz,
+                    anchor.cameraPosX,
+                    anchor.cameraPosY,
+                    anchor.cameraPosZ,
+                    right,
+                    forward
+                )
+                p.copy(distanceMeters = distance.toDouble(), bearingDegrees = bearing.toDouble())
+            }
         }
     }
 

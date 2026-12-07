@@ -96,6 +96,23 @@ fun FilamentFigureView(
         model?.let { scene.installAsset(it) }
     }
 
+    // 附近替身的 3D 资产按需加载：只在当前帧的 id/assetKey 集合变化时触发，不在每帧重载。
+    // 解析 GLB/String 在 IO 线程，创建 Filament 资产/挂场景在主线程；最多加载 MAX_REMOTE_FIGURES 个。
+    val remoteSpecs = frameState.remoteFigures.take(MAX_REMOTE_FIGURES)
+    val remoteLoadKey = remoteSpecs.joinToString("|") { "${it.id}:${it.assetKey}" }
+    LaunchedEffect(scene, remoteLoadKey) {
+        val requests = scene.remoteAssetRequests(remoteSpecs)
+        for (req in requests) {
+            val model = withContext(Dispatchers.IO) {
+                runCatching { scene.loadModelAsset(req.modelAssetPath, req.manifest) }
+                    .onFailure { Log.e(TAG, "加载附近替身模型失败: ${req.modelAssetPath} (${req.manifest?.id})", it) }
+                    .getOrNull()
+            } ?: continue
+            scene.installRemoteAsset(req, model)
+        }
+        scene.pruneRemoteAssets(remoteSpecs.map { it.id }.toSet())
+    }
+
     AndroidView(
         factory = { ctx ->
             TextureView(ctx).also {

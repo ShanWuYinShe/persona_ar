@@ -41,6 +41,7 @@ import com.persona.ar.character.CharacterVisualState
 import com.persona.ar.character.drawAnimeEmoteVfx
 import com.persona.ar.character.filament.FigureFrameState
 import com.persona.ar.character.filament.FilamentFigureView
+import com.persona.ar.character.filament.RemoteFigureSpec
 import com.persona.ar.character.skeleton.SkeletonStance
 import com.persona.ar.data.model.ActionType
 import com.persona.ar.data.model.EmotionType
@@ -73,6 +74,7 @@ fun ARCoreOverlay(
     calibrationMode: Boolean = false,
     calibrationPoints: List<Pair<Float, Float>> = emptyList(),
     onCalibrationTap: (Float, Float) -> Unit = { _, _ -> },
+    remoteFigures: List<RemoteFigureSpec> = emptyList(),
     modifier: Modifier = Modifier
 ) {
     val infiniteTransition = rememberInfiniteTransition(label = "arPulse")
@@ -384,7 +386,8 @@ fun ARCoreOverlay(
                     cameraUpZ = spatialAnchor.cameraUpZ,
                     effectiveVerticalFovDegrees = spatialAnchor.effectiveVerticalFovDegrees,
                     isInView = spatialAnchor.isInView,
-                    azimuthDeltaDegrees = spatialAnchor.azimuthDeltaDegrees
+                    azimuthDeltaDegrees = spatialAnchor.azimuthDeltaDegrees,
+                    remoteFigures = remoteFigures
                 ),
                 modelAssetPath = modelAssetPath,
                 activeModel = activeModel,

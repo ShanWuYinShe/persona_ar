@@ -46,7 +46,6 @@ import com.persona.ar.character.skeleton.SkeletonStance
 import com.persona.ar.ui.components.ChatOverlay
 import com.persona.ar.ui.components.MemoryNotebookDialog
 import com.persona.ar.ui.components.PersonaStoreDialog
-import com.persona.ar.ui.components.RemoteAvatarHolograms
 import com.persona.ar.ui.components.RemoteAvatarTags
 import com.persona.ar.ui.components.SettingsDialog
 import com.persona.ar.ui.components.SpaceDialog
@@ -55,6 +54,7 @@ import com.persona.ar.ui.components.SpaceInteractionSheet
 import com.persona.ar.ui.components.StatusBadge
 import com.persona.ar.ui.components.VoiceInputBar
 import com.persona.ar.ui.components.buildRemoteAvatarRenderList
+import com.persona.ar.ui.components.buildRemoteFigureSpecs
 import com.persona.ar.util.SnapshotHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -91,6 +91,9 @@ fun PersonaMainScreen(
             .ifBlank { "星野" }
     }
     // 附近其他用户的替身：房间坐标经本机校准逆变换落回当前 AR 世界（未校准则为空）
+    val personaModels = remember(uiState.installedModels, uiState.storeModels) {
+        (uiState.installedModels + uiState.storeModels).associateBy { it.id }
+    }
     val remoteAvatars = remember(
         uiState.spatialAnchor,
         uiState.spaceState.calibrated,
@@ -105,6 +108,10 @@ fun PersonaMainScreen(
             transform = uiState.spaceState.transform,
             neighbors = uiState.spaceState.neighbors
         )
+    }
+    // 同一批替身转成 Filament 场景规格：真 3D GLB，最多 MAX_REMOTE_FIGURES 个，避免额外场景
+    val remoteFigures = remember(remoteAvatars, personaModels) {
+        buildRemoteFigureSpecs(remoteAvatars, personaModels)
     }
 
     BoxWithConstraints(
@@ -214,13 +221,6 @@ fun PersonaMainScreen(
 
         // 2. 纯 3D 手办现实空间投射层 (Filament PBR + 全身体态骨骼 + 6DoF 360° 空间定位)
         if (hasCameraPermission) {
-            // 2.0 附近替身全息层：纯 Canvas 绘制，放在本机手办层下方，正确遮挡且不抢触摸
-            if (remoteAvatars.isNotEmpty()) {
-                RemoteAvatarHolograms(
-                    avatars = remoteAvatars,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
             Character3DRenderer(
                 visualState = uiState.visualState,
                 trackingStatus = uiState.arTrackingStatus,
@@ -236,6 +236,7 @@ fun PersonaMainScreen(
                 calibrationMode = uiState.spaceState.calibrationStep in 1..2,
                 calibrationPoints = uiState.spaceState.calibrationScreens,
                 onCalibrationTap = { x, y -> viewModel.onSpaceCalibrationTap(x, y) },
+                remoteFigures = remoteFigures,
                 modifier = Modifier.fillMaxSize()
             )
             // 2.2 附近替身名牌层：在 3D 手办层之上、HUD 之下，只有名牌自身接收点击
