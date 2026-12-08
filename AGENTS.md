@@ -39,7 +39,7 @@
 - 远端性能预算：旧「每替身完整 GLB」约 175MB/替身 Graphics 显存；新「单 GLB + 2 实例 + 贴图覆盖」在 YAL-AL50 实测 2 个替身 `dumpsys meminfo` Graphics 602MB（旧 740MB）、`dumpsys gfxinfo` 50th 46ms（旧 40ms），显存降约 138MB，帧时间增加约 6ms。超过 2 个或需要更高画质时，应先做远端专用低模/无纹理 LOD，不能直接叠加完整 GLB；实例化复用解决了资产重复，但每实例材质覆盖与 256px 贴图仍有固定成本。
 - 互动：WebSocket `interact` 的 kind 白名单为 `wave` / `heart` / `greet` / `nod`，服务端转发给目标与发送者；客户端本地用 `ActionType.WAVE/BLUSH/BOW/NOD` 播放替身反馈。
 - 对战 v1（`server/internal/space/battle.go`）：房主发 `battle_start` 开战；房间只有 1 人时进入单人练习模式，2 人及以上为竞技对战，全员 100 血。`battle_action {action:"attack"|"guard", target_id}`，普通攻击基础伤害 14、冷却 900ms，格挡 2s 内伤害减半、冷却 5s；服务端裁定后广播 `battle` 帧（`kind=started|hit|down|dummy_down|ended|guard`，`hps` 全量血量）。竞技模式血量归零判负、仅剩 1 人存活时自动结束并在 `ended` 帧带 `winner_id`；成员退出时自动裁定剩余存活者获胜。练习模式不判胜负、不自动结束：攻击忽略 `target_id`，伤害打到 100 血训练木桩（`dummy_hp`，每帧全量下发），木桩归零时重置满血并广播 `dummy_down`；格挡只作动作练习。练习开局后第二人加入不自动切换模式，需房主结束本局再开一局。`battle_end` 由房主提前结束。客户端 `SpaceSnapshot.battle` 为当前战斗状态（`active`/`practice`/`dummy_hp`/`hps`/`winner_id`）；练习模式 UI 展示「训练模式（单人）」、木桩血条与不要求选目标的「攻击木桩」按钮。
-- 测试：服务端 `go test ./...`（`internal/space/hub_test.go`、`internal/space/battle_test.go`、`internal/test/space_test.go`）；Android `SpaceMathTest`、`SpaceModelsTest`、`SpaceBattleTest`、`SpaceUiStateBattleTest`、`SpatialDirectionIndicatorTest`、`RemoteAvatarSpecTest` 随 `:app:testDebugUnitTest` 一起跑。
+- 测试：服务端相关用例在 `server/internal/space/hub_test.go`、`server/internal/space/battle_test.go`、`server/internal/test/space_test.go`，本地按受影响包执行（如 `cd server && go test -v ./internal/space/...`），全量由 CI；Android `SpaceMathTest`、`SpaceModelsTest`、`SpaceBattleTest`、`SpaceUiStateBattleTest`、`SpatialDirectionIndicatorTest`、`RemoteAvatarSpecTest` 随 `:app:testDebugUnitTest` 一起跑。
 
 ## 语音合成（TTS）
 - 默认 `TTS_PROVIDER=edge`：使用微软 Edge 在线神经网络语音（免费、无需 key），Go 依赖 `github.com/wujunwei928/edge-tts-go` 固定在包含 Sec-MS-GEC v2 修复的主分支提交（旧 tag 的 v1 令牌会被服务端 403 拒绝，升级前先跑一次真实网络冒烟）。
@@ -48,14 +48,16 @@
 - 可选 `TTS_PROVIDER=openai` + `TTS_BASE_URL/TTS_API_KEY/TTS_MODEL/TTS_OPENAI_VOICE` 接入 OpenAI 兼容 `/audio/speech`；未配置 key 自动回退 edge。容器需出网访问 `speech.platform.bing.com`，受限网络用 `TTS_PROXY` 注入代理。
 
 ## 验证分工与秒级检查
-- 重任务（全量构建、打包、E2E、Docker 镜像构建）由 GitHub Actions 执行，不在本地执行。
-- 本地秒级验证命令：
-  - 后端单元测试：`cd server && go test -v ./...`
-  - 代码规范与 Lint：`~/.agents/bin/skill-lint AGENTS.md`
+- 重任务（全量构建、打包、全量测试、E2E、Docker 镜像构建）由 GitHub Actions 执行，不在本地执行。
+- 本地秒级验证命令（只跑受影响包/文件，全量由 CI）：
+  - 后端单元测试：`cd server && go test -v ./internal/space/...`（按改动范围替换包路径；全量 `go test -race -v ./...` 由 CI 的 `test-server` 执行）
+  - Go 格式与静态检查：`gofmt -l server/`（有输出即需 `gofmt -w`）与 `cd server && go vet ./...`；CI 只跑 `go test -race -v ./...`，**未配置 gofmt/go vet 门禁**，本地必须执行
+  - 文档/skill 规范：`~/.agents/bin/skill-lint --all`（只校验 skill 与 AGENTS.md，不替代 gofmt/go vet；必须 ERROR=0）
 
 ## 设备选择与走查证据（真机优先）
-- 测试/走查 Android 客户端前先枚举设备：`adb devices -l` 中状态为 `device` 的设备才可用；有符合条件的真机时一律用真机，只有没有合格真机才用模拟器，并记录原因。完整判定流程（连接状态、版本/ABI、形态能力、数据安全）见用户级 skill `android-emulator-debug`，本节只写 persona_ar 专属判据。
-- persona_ar 专属判据：可安装机型要求 `minSdk 26`（见 `android/app/build.gradle.kts`），ABI 需与打包产物匹配；ARCore 为可选能力（`android.hardware.camera.ar` 声明 `required="false"`、`com.google.ar.core` 为 `optional`），无 ARCore / 无 GMS 设备自动使用基于 IMU 与稀疏光流的 6DoF `UniversalSensorSurfaceTracker`。因此「ARCore 物理平面检测 / 空间锚定」的验收必须在支持 ARCore 的真机上：`adb -s <serial> shell pm list features | grep android.hardware.camera.ar` 有输出，且应用内 `ArCoreApk.checkAvailability()` 返回支持；`adb -s <serial> logcat` 出现 `ARSessionManager` 的 Universal Sensor 日志即说明走的是通用视觉-惯性路径。Filament 3D 渲染与光影融合、6DoF 拖拽定位、动作表情与语音交互可在普通真机验证。
+- 测试/走查 Android 客户端前先枚举设备：`adb` 不在本机 PATH，先 `export ANDROID_HOME=$HOME/Library/Android/sdk`，用 `$ANDROID_HOME/platform-tools/adb devices -l` 枚举，状态为 `device` 的设备才可用；有符合条件的真机时一律用真机，只有没有合格真机才用模拟器，并记录原因。完整判定流程（连接状态、版本/ABI、形态能力、数据安全）见用户级 skill `android-emulator-debug`，本节只写 persona_ar 专属判据。
+- Android 模拟器已迁 Windows 原生：模拟器操作（启动、安装、截图、logcat）用 `win-adb`（自动维护到 Windows adb 的隧道），不要用 Mac 的 `adb` 连模拟器。
+- persona_ar 专属判据：可安装机型要求 `minSdk 26`（见 `android/app/build.gradle.kts`），ABI 需与打包产物匹配；ARCore 为可选能力（`android.hardware.camera.ar` 声明 `required="false"`、`com.google.ar.core` 为 `optional`），无 ARCore / 无 GMS 设备自动使用基于 IMU 与稀疏光流的 6DoF `UniversalSensorSurfaceTracker`。因此「ARCore 物理平面检测 / 空间锚定」的验收必须在支持 ARCore 的真机上：`$ANDROID_HOME/platform-tools/adb -s <serial> shell pm list features | grep android.hardware.camera.ar` 有输出，且应用内 `ArCoreApk.checkAvailability()` 返回支持；`$ANDROID_HOME/platform-tools/adb -s <serial> logcat` 出现 `ARSessionManager` 的 Universal Sensor 日志即说明走的是通用视觉-惯性路径。Filament 3D 渲染与光影融合、6DoF 拖拽定位、动作表情与语音交互可在普通真机验证。
 - 走查记录与 PR 证据必须写明设备型号 + 系统版本 + serial（模拟器写 AVD/实例名），启动/安装/截图等命令固定带 `-s <serial>`；模拟器与降级路径的结论不得当作 ARCore 真机结论。
 
 ## 敏感凭据规范
