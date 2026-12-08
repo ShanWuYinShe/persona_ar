@@ -63,7 +63,9 @@ data class SpaceSnapshot(
     @SerializedName("host_id") val hostId: String,
     val calibrated: Boolean,
     val participants: List<SpaceParticipant>,
-    val self: SpaceSelf?
+    val self: SpaceSelf?,
+    /** 当前对战状态；从未开战或服务端已清空时为 null */
+    val battle: SpaceBattle? = null
 )
 
 /** POST /rooms 创建房间请求 */
@@ -125,6 +127,84 @@ data class SpaceInteractionMessage(
     val kind: String,
     @SerializedName("created_at") val createdAt: Long
 )
+
+/**
+ * 房间对战状态（快照里的 battle 字段）。
+ *
+ * 服务端对 ended_at / winner_id 使用 omitempty，因此全部字段都带默认值：
+ * Kotlin 会因此生成无参构造，Gson 反序列化时缺失字段保持默认值而不是 null。
+ */
+data class SpaceBattle(
+    val active: Boolean = false,
+    @SerializedName("started_at") val startedAt: Long = 0L,
+    @SerializedName("ended_at") val endedAt: Long = 0L,
+    @SerializedName("winner_id") val winnerId: String = "",
+    /** 全量血量：participantId → 剩余 HP（0..100） */
+    val hps: Map<String, Int> = emptyMap()
+)
+
+/** WebSocket type=battle 下行帧（started / hit / down / ended / guard） */
+data class SpaceBattleMessage(
+    @SerializedName("room_id") val roomId: String = "",
+    val kind: String = "",
+    @SerializedName("from_id") val fromId: String = "",
+    @SerializedName("from_name") val fromName: String = "",
+    @SerializedName("target_id") val targetId: String = "",
+    val action: String = "",
+    val damage: Int = 0,
+    /** 服务端裁定后的全量血量，客户端不得自行扣血 */
+    val hps: Map<String, Int> = emptyMap(),
+    @SerializedName("winner_id") val winnerId: String = "",
+    val at: Long = 0L
+)
+
+/** 对战上行动作取值（与协议一致） */
+object SpaceBattleAction {
+    const val ATTACK = "attack"
+    const val GUARD = "guard"
+
+    fun isSupported(action: String): Boolean = action == ATTACK || action == GUARD
+}
+
+/** 对战下行帧 kind 白名单（与协议一致） */
+object SpaceBattleKind {
+    const val STARTED = "started"
+    const val HIT = "hit"
+    const val DOWN = "down"
+    const val ENDED = "ended"
+    const val GUARD = "guard"
+
+    val ALL: List<String> = listOf(STARTED, HIT, DOWN, ENDED, GUARD)
+
+    fun isSupported(kind: String): Boolean = kind in ALL
+}
+
+/**
+ * 对战 v1 规则常量与纯函数。
+ *
+ * 服务端是冷却与伤害的唯一裁定方，客户端只做展示与「格挡按钮本地置灰」的体验兜底，
+ * 不得据此自行扣血或判定胜负。
+ */
+object SpaceBattleRules {
+    const val MAX_HP = 100
+    const val ATTACK_DAMAGE = 14
+    const val ATTACK_COOLDOWN_MS = 900L
+    const val GUARD_DURATION_MS = 2_000L
+    const val GUARD_COOLDOWN_MS = 5_000L
+
+    /** 血量百分比（0..100，四舍五入）；非正数归零，超过上限按满血 */
+    fun hpPercent(hp: Int, maxHp: Int = MAX_HP): Int {
+        if (maxHp <= 0) return 0
+        val clamped = hp.coerceIn(0, maxHp)
+        return ((clamped.toLong() * 100L + maxHp / 2) / maxHp).toInt()
+    }
+
+    /** 冷却剩余毫秒：已就绪时为 0，不会出现负数 */
+    fun cooldownRemainingMs(nowMs: Long, readyAtMs: Long): Long =
+        (readyAtMs - nowMs).coerceAtLeast(0L)
+
+    fun isReady(nowMs: Long, readyAtMs: Long): Boolean = nowMs >= readyAtMs
+}
 
 /** 位姿 stance 的协议取值（服务端只接受这两种，非法值回落到 STANDING） */
 object SpaceStance {

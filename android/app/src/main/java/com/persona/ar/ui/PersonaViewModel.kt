@@ -26,6 +26,11 @@ import com.persona.ar.data.api.SpaceApi
 import com.persona.ar.data.api.SpaceWebSocketClient
 import com.persona.ar.data.api.spaceBodyOrThrow
 import com.persona.ar.data.space.SpaceCalibrateRequest
+import com.persona.ar.data.space.SpaceBattle
+import com.persona.ar.data.space.SpaceBattleAction
+import com.persona.ar.data.space.SpaceBattleKind
+import com.persona.ar.data.space.SpaceBattleMessage
+import com.persona.ar.data.space.SpaceBattleRules
 import com.persona.ar.data.space.SpaceCreateRequest
 import com.persona.ar.data.space.SpaceInteractionMessage
 import com.persona.ar.data.space.SpaceJoinRequest
@@ -1781,6 +1786,7 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
         spaceWs.onSnapshot = { snapshot -> applySpaceSnapshot(snapshot) }
         spaceWs.onPose = { pose -> onSpacePoseReceived(pose) }
         spaceWs.onInteraction = { message -> onSpaceInteractionReceived(message) }
+        spaceWs.onBattle = { message -> onSpaceBattleReceived(message) }
         spaceWs.onError = { error ->
             updateSpace { it.copy(errorText = error, isBusy = false) }
         }
@@ -1834,6 +1840,7 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
                 transform = transform,
                 participants = participants,
                 neighbors = neighbors,
+                battle = snapshot.battle,
                 isBusy = false,
                 errorText = null,
                 calibrationStep = if (calibrated) 0 else if (state.calibrationStep == 3) 3 else state.calibrationStep
@@ -2056,6 +2063,8 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
                 selfDisplayName = spaceDisplayName,
                 isDialogOpen = true,
                 isBusy = false,
+                battle = null,
+                battleLastEvent = null,
                 errorText = null
             )
         }
@@ -2240,6 +2249,93 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
         showSpaceToast("已向 ${neighbor?.displayName ?: "附近的人"}${spaceInteractionLabel(kind)}")
     }
 
+    // ===================== 对战 v1：房主开战 / 攻击格挡 / 结束 =====================
+    // 对战只由房主在面板里显式点击发起，不在快照或 WS 回调里自动开战（房间未校准时尤其不能自动开战）。
+
+    fun startBattle() {
+        val space = _uiState.value.spaceState
+        when {
+            space.roomId == null -> {
+                updateSpace { it.copy(errorText = "请先创建或加入一个共享空间") }
+                return
+            }
+            !space.isHost -> {
+                updateSpace { it.copy(errorText = "只有房主可以发起对战") }
+                return
+            }
+            space.battleActive -> {
+                updateSpace { it.copy(errorText = "对战已经开始了") }
+                return
+            }
+            space.participants.size < 2 -> {
+                updateSpace { it.copy(errorText = "至少需要 2 名成员才能开始对战") }
+                return
+            }
+        }
+        updateSpace { it.copy(errorText = null) }
+        spaceWs.startBattle()
+        showSpaceToast("已发起对战，全员 ${SpaceBattleRules.MAX_HP} 血")
+    }
+
+    /** 攻击指定成员；目标由界面传入「最近的可见邻居」，服务端再校验存活与冷却 */
+    fun battleAttack(targetId: String) {
+        val space = _uiState.value.spaceState
+        when {
+            !space.battleActive -> {
+                updateSpace { it.copy(errorText = "对战尚未开始") }
+                return
+            }
+            !space.battleSelfAlive -> {
+                updateSpace { it.copy(errorText = "你已经倒下，无法行动") }
+                return
+            }
+            space.visibleNeighbors.none { it.id == targetId } -> {
+                updateSpace { it.copy(errorText = "附近没有可攻击的对手") }
+                return
+            }
+        }
+        val target = space.visibleNeighbors.first { it.id == targetId }
+        updateSpace { it.copy(errorText = null) }
+        spaceWs.battleAction(SpaceBattleAction.ATTACK, target.id)
+        showSpaceToast("攻击 ${target.displayName}")
+    }
+
+    /** 格挡：2 秒内伤害减半，冷却由服务端裁定；界面另外做 5s 本地置灰 */
+    fun battleGuard() {
+        val space = _uiState.value.spaceState
+        when {
+            !space.battleActive -> {
+                updateSpace { it.copy(errorText = "对战尚未开始") }
+                return
+            }
+            !space.battleSelfAlive -> {
+                updateSpace { it.copy(errorText = "你已经倒下，无法行动") }
+                return
+            }
+        }
+        updateSpace { it.copy(errorText = null) }
+        spaceWs.battleAction(SpaceBattleAction.GUARD, "")
+        showSpaceToast("进入格挡，2 秒内伤害减半")
+    }
+
+    /** 房主提前结束对战（例如有人要离开） */
+    fun endBattle() {
+        val space = _uiState.value.spaceState
+        when {
+            !space.isHost -> {
+                updateSpace { it.copy(errorText = "只有房主可以结束对战") }
+                return
+            }
+            !space.battleActive -> {
+                updateSpace { it.copy(errorText = "对战尚未开始") }
+                return
+            }
+        }
+        updateSpace { it.copy(errorText = null) }
+        spaceWs.endBattle()
+        showSpaceToast("已结束对战")
+    }
+
     private fun onSpaceInteractionReceived(message: SpaceInteractionMessage) {
         viewModelScope.launch {
             if (message.targetId == spaceSelfId) {
@@ -2273,6 +2369,69 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
                 showSpaceToast("已向 $targetName${spaceInteractionLabel(message.kind)}")
             }
         }
+    }
+
+    /**
+     * 对战下行帧：帧里带服务端裁定的全量 hps，直接覆盖而不是本地扣血。
+     * started 表示新一局开始，ended 表示本局结束（winnerId 为空代表房主提前结束）。
+     */
+    private fun onSpaceBattleReceived(message: SpaceBattleMessage) {
+        val previous = _uiState.value.spaceState
+        if (message.roomId.isNotBlank() && spaceRoomId != null && message.roomId != spaceRoomId) return
+        val previousBattle = previous.battle
+        val active = when (message.kind) {
+            SpaceBattleKind.STARTED -> true
+            SpaceBattleKind.ENDED -> false
+            else -> previousBattle?.active ?: true
+        }
+        val battle = SpaceBattle(
+            active = active,
+            startedAt = if (message.kind == SpaceBattleKind.STARTED) {
+                message.at
+            } else {
+                previousBattle?.startedAt ?: message.at
+            },
+            endedAt = if (message.kind == SpaceBattleKind.ENDED) {
+                message.at
+            } else {
+                previousBattle?.endedAt ?: 0L
+            },
+            winnerId = if (message.kind == SpaceBattleKind.ENDED) {
+                message.winnerId
+            } else {
+                previousBattle?.winnerId ?: ""
+            },
+            hps = message.hps.ifEmpty { previousBattle?.hps.orEmpty() }
+        )
+        updateSpace { state ->
+            state.copy(battle = battle, battleLastEvent = message, errorText = null)
+        }
+
+        fun nameOf(id: String): String =
+            previous.participants.firstOrNull { it.id == id }?.displayName ?: "附近的人"
+
+        val selfId = previous.selfId
+        val senderName = message.fromName.ifBlank { nameOf(message.fromId) }
+        val toast = when (message.kind) {
+            SpaceBattleKind.STARTED ->
+                "$senderName 发起对战，全员 ${SpaceBattleRules.MAX_HP} 血"
+            SpaceBattleKind.GUARD ->
+                if (message.fromId == selfId) "你进入格挡，2 秒内伤害减半" else "$senderName 进入格挡"
+            SpaceBattleKind.HIT -> when {
+                message.targetId == selfId -> "你被 $senderName 命中，-${message.damage}"
+                message.fromId == selfId -> "你命中了 ${nameOf(message.targetId)}，-${message.damage}"
+                else -> "$senderName 命中 ${nameOf(message.targetId)}，-${message.damage}"
+            }
+            SpaceBattleKind.DOWN ->
+                if (message.targetId == selfId) "你已倒下" else "${nameOf(message.targetId)} 倒下了"
+            SpaceBattleKind.ENDED -> when {
+                message.winnerId.isBlank() -> "对战已结束"
+                message.winnerId == selfId -> "你赢得了对战！"
+                else -> "对战结束，胜者：${nameOf(message.winnerId)}"
+            }
+            else -> null
+        }
+        toast?.let { showSpaceToast(it) }
     }
 
     private fun spaceInteractionLabel(kind: String): String = when (kind) {

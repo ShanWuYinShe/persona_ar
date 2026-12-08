@@ -3,6 +3,9 @@ package com.persona.ar.data.api
 import android.util.Log
 import com.google.gson.Gson
 import com.persona.ar.data.preferences.PersonaSettingsCodec
+import com.persona.ar.data.space.SpaceBattleAction
+import com.persona.ar.data.space.SpaceBattleKind
+import com.persona.ar.data.space.SpaceBattleMessage
 import com.persona.ar.data.space.SpaceInteractionKind
 import com.persona.ar.data.space.SpaceInteractionMessage
 import com.persona.ar.data.space.SpacePoseMessage
@@ -17,7 +20,7 @@ import java.util.concurrent.TimeUnit
  * 共享空间 WebSocket 客户端（契约 1.3 / 2.4）。
  *
  * - 连接地址：`{baseUrl}/api/v1/space/ws?room_id=...&participant_id=...`（http→ws / https→wss）；
- * - 服务端消息按 type 分发：ready / snapshot / pose / interaction / error；
+ * - 服务端消息按 type 分发：ready / snapshot / pose / interaction / battle / error；
  * - 明确约定：**断开后不自动重连**，重连与状态清理由 ViewModel 层负责；
  * - 调用 [disconnect] 主动下线不会触发 [onClosed]（避免误触发上层重连）。
  */
@@ -48,6 +51,9 @@ class SpaceWebSocketClient {
 
     /** 成员间互动消息 */
     var onInteraction: ((SpaceInteractionMessage) -> Unit)? = null
+
+    /** 对战下行帧（started / hit / down / ended / guard） */
+    var onBattle: ((SpaceBattleMessage) -> Unit)? = null
 
     /** 服务端 error 类型消息或连接失败（文案可直接展示） */
     var onError: ((String) -> Unit)? = null
@@ -131,6 +137,10 @@ class SpaceWebSocketClient {
                                 )
                             }
                         }
+                        "battle" -> {
+                            val battle = parseBattle(obj)
+                            if (battle != null) onBattle?.invoke(battle)
+                        }
                         "error" -> {
                             val detail = obj.optString("detail").ifBlank { "共享空间服务异常" }
                             onError?.invoke(detail)
@@ -189,6 +199,40 @@ class SpaceWebSocketClient {
         webSocket?.send(payload.toString())
     }
 
+    /** 房主发起对战：人数、是否已在战中等规则由服务端裁定 */
+    fun startBattle() {
+        if (!connected) return
+        val payload = JSONObject().apply {
+            put("type", "battle_start")
+        }
+        webSocket?.send(payload.toString())
+    }
+
+    /**
+     * 发起攻击或格挡。
+     * 攻击必须带目标；格挡不需要 target_id。冷却与伤害由服务端裁定，本地只做参数防呆。
+     */
+    fun battleAction(action: String, targetId: String) {
+        if (!connected) return
+        if (!SpaceBattleAction.isSupported(action)) return
+        if (action == SpaceBattleAction.ATTACK && targetId.isBlank()) return
+        val payload = JSONObject().apply {
+            put("type", "battle_action")
+            put("action", action)
+            if (targetId.isNotBlank()) put("target_id", targetId)
+        }
+        webSocket?.send(payload.toString())
+    }
+
+    /** 房主提前结束对战 */
+    fun endBattle() {
+        if (!connected) return
+        val payload = JSONObject().apply {
+            put("type", "battle_end")
+        }
+        webSocket?.send(payload.toString())
+    }
+
     /** 主动断开：不触发 [onClosed]，也不会自动重连 */
     fun disconnect() {
         val oldSocket = webSocket
@@ -206,6 +250,12 @@ class SpaceWebSocketClient {
         if (json == null) return null
         return runCatching { gson.fromJson(json.toString(), SpaceSnapshot::class.java) }.getOrNull()
     }
+
+    /** 解析 battle 下行帧；kind 不在白名单（started/hit/down/ended/guard）时丢弃 */
+    private fun parseBattle(json: JSONObject): SpaceBattleMessage? =
+        runCatching { gson.fromJson(json.toString(), SpaceBattleMessage::class.java) }
+            .getOrNull()
+            ?.takeIf { SpaceBattleKind.isSupported(it.kind) }
 
     private fun encode(raw: String): String =
         runCatching { URLEncoder.encode(raw, "UTF-8") }.getOrDefault(raw)

@@ -883,6 +883,10 @@ fun PersonaMainScreen(
                     waitingForPeer = space.waitingForPeer,
                     calibrationStep = space.calibrationStep,
                     participants = space.participants,
+                    selfId = space.selfId,
+                    battle = space.battle,
+                    battleLastEvent = space.battleLastEvent,
+                    battleTarget = space.battleTarget,
                     lastInteractionText = null,
                     errorText = space.errorText,
                     isBusy = space.isBusy
@@ -893,7 +897,11 @@ fun PersonaMainScreen(
                 onLeaveRoom = { viewModel.leaveSpaceRoom() },
                 onStartCalibration = { viewModel.startSpaceCalibration() },
                 onCancelCalibration = { viewModel.cancelSpaceCalibration() },
-                onInteract = { targetId, kind -> viewModel.onSpaceInteract(targetId, kind) }
+                onInteract = { targetId, kind -> viewModel.onSpaceInteract(targetId, kind) },
+                onStartBattle = { viewModel.startBattle() },
+                onBattleAttack = { targetId -> viewModel.battleAttack(targetId) },
+                onBattleGuard = { viewModel.battleGuard() },
+                onEndBattle = { viewModel.endBattle() }
             )
         }
 
