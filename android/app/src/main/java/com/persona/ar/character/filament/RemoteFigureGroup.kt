@@ -126,6 +126,8 @@ class RemoteFigureGroup(
     private val slots = arrayOfNulls<Runtime>(MAX_REMOTE_FIGURES)
     private val byId = LinkedHashMap<String, Runtime>()
     private val renderableEntities = HashSet<Int>()
+    /** 拾取命中实体 → 远端替身 id（entity→实例槽位、槽位→当前 id 两层映射） */
+    private val pickIndex = RemotePickIndex(MAX_REMOTE_FIGURES)
     private val baseEntityIndex = HashMap<Int, Int>()
     private val baseMaterialImages = HashMap<String, String>()
     private val baseMaterialNames = ArrayList<String>()
@@ -261,6 +263,8 @@ class RemoteFigureGroup(
         applyLook(runtime, lookData)
         slots[slot] = runtime
         byId[spec.id] = runtime
+        // 槽位复用：同一实例槽位可能先后属于不同替身，拾取解析始终取当前占用者
+        pickIndex.bind(slot, spec.id)
     }
 
     fun releaseUnused(activeIds: Set<String>) {
@@ -276,7 +280,7 @@ class RemoteFigureGroup(
         val l = loader ?: return
         runCatching { l.asyncUpdateLoad() }
         if (runCatching { l.asyncGetLoadProgress() }.getOrDefault(0f) < 1f) return
-        for (inst in instances) {
+        instances.forEachIndexed { slot, inst ->
             val entities = inst.getEntities()
             for (entity in entities) {
                 val rci = renderableManager.getInstance(entity)
@@ -285,12 +289,25 @@ class RemoteFigureGroup(
                     renderableManager.setReceiveShadows(rci, false)
                     renderableManager.setScreenSpaceContactShadows(rci, false)
                     renderableEntities.add(entity)
+                    // 只登记本实例自己的 renderable 实体，GPU 拾取返回的正是这些实例实体
+                    pickIndex.registerEntity(entity, slot)
                 }
             }
             scene.addEntities(entities)
         }
         added = true
         Log.d(TAG, "共享 GLB 实体已入场景: ${renderableEntities.size} renderables")
+    }
+
+    /**
+     * 拾取命中实体后解析对应的远端替身 id：
+     * 实例已释放 / 槽位空闲 / 视野外（scale=0，visible=false）时返回 null，避免误触发互动面板。
+     */
+    fun remoteIdForEntity(entity: Int): String? {
+        if (destroyed || entity == 0) return null
+        val id = pickIndex.remoteIdOf(entity) ?: return null
+        val runtime = byId[id] ?: return null
+        return if (runtime.visible) id else null
     }
 
     fun update(figures: List<RemoteFigureSpec>, nowNanos: Long, worldAnchored: Boolean) {
@@ -463,6 +480,7 @@ class RemoteFigureGroup(
     private fun releaseRuntime(id: String) {
         val runtime = byId.remove(id) ?: return
         slots[runtime.slot] = null
+        pickIndex.unbind(runtime.slot)
         runtime.visible = false
         runCatching {
             FigureProjectionMath.buildModelMatrix(
@@ -490,6 +508,7 @@ class RemoteFigureGroup(
         }
         instances.clear()
         renderableEntities.clear()
+        pickIndex.clear()
         baseEntityIndex.clear()
         baseMaterialImages.clear()
         baseMaterialNames.clear()

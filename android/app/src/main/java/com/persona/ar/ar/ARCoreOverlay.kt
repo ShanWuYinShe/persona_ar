@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.sp
 import com.persona.ar.character.CharacterVisualState
 import com.persona.ar.character.drawAnimeEmoteVfx
 import com.persona.ar.character.filament.FigureFrameState
+import com.persona.ar.character.filament.FigurePickResult
 import com.persona.ar.character.filament.FilamentFigureView
 import com.persona.ar.character.filament.RemoteFigureSpec
 import com.persona.ar.character.skeleton.SkeletonStance
@@ -69,6 +70,8 @@ fun ARCoreOverlay(
     onDragTo: (screenX: Float, screenY: Float) -> Unit = { _, _ -> },
     onDragEnd: () -> Unit = {},
     onTouchPart: (TouchPart, Float, Float) -> Unit,
+    /** 直接点击远端替身 3D 本体时回调替身 id（与名牌点击同一 id），用于弹出互动面板 */
+    onRemoteAvatarTap: (remoteId: String) -> Unit = {},
     onFigureCaptureReady: (((() -> Bitmap?)) -> Unit)? = null,
     /** 共享空间两点评分校准模式：单指轻触采集桌面参照点，不触发拖拽/触摸互动 */
     calibrationMode: Boolean = false,
@@ -106,7 +109,7 @@ fun ARCoreOverlay(
 
     var headNormX by remember { mutableFloatStateOf(0.5f) }
     var headNormY by remember { mutableFloatStateOf(0.38f) }
-    var pickPartRequester by remember { mutableStateOf<((Int, Int, (TouchPart?) -> Unit) -> Unit)?>(null) }
+    var pickPartRequester by remember { mutableStateOf<((Int, Int, (FigurePickResult) -> Unit) -> Unit)?>(null) }
 
     val latestIsAnchored by rememberUpdatedState(spatialAnchor.isAnchored)
     val latestOnTapPlace by rememberUpdatedState(onTapPlace)
@@ -115,6 +118,7 @@ fun ARCoreOverlay(
     val latestOnDragTo by rememberUpdatedState(onDragTo)
     val latestOnDragEnd by rememberUpdatedState(onDragEnd)
     val latestOnTouchPart by rememberUpdatedState(onTouchPart)
+    val latestOnRemoteAvatarTap by rememberUpdatedState(onRemoteAvatarTap)
     val latestCalibrationMode by rememberUpdatedState(calibrationMode)
     val latestOnCalibrationTap by rememberUpdatedState(onCalibrationTap)
 
@@ -219,9 +223,12 @@ fun ARCoreOverlay(
                             } else if (!latestIsAnchored) {
                                 latestOnTapPlace(nx, ny)
                             } else {
-                                pickPartRequester?.invoke(lastSinglePos.x.toInt(), lastSinglePos.y.toInt()) { part ->
-                                    if (part != null) {
-                                        latestOnTouchPart(part, nx, ny)
+                                pickPartRequester?.invoke(lastSinglePos.x.toInt(), lastSinglePos.y.toInt()) { result ->
+                                    // 本地手办继续摸头/牵手；远端替身直接打开与名牌相同的互动面板；空白/地面不响应
+                                    when (result) {
+                                        is FigurePickResult.LocalPart -> latestOnTouchPart(result.part, nx, ny)
+                                        is FigurePickResult.RemoteAvatar -> latestOnRemoteAvatarTap(result.remoteId)
+                                        FigurePickResult.Miss -> Unit
                                     }
                                 }
                             }

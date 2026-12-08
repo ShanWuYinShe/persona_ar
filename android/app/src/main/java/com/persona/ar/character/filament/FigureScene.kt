@@ -889,20 +889,28 @@ class FigureScene(
 
     // ===================================================================== 精准 3D 骨骼拾取
 
-    fun requestPick(x: Int, y: Int, onResult: (TouchPart?) -> Unit) {
+    /**
+     * 精准 GPU 拾取：本地手办返回具体身体部位，远端替身返回其共享空间 id，
+     * 其余（空白/地面/视野外远端实体）返回 [FigurePickResult.Miss]，不改变原有放置/拖拽行为。
+     */
+    fun requestPick(x: Int, y: Int, onResult: (FigurePickResult) -> Unit) {
         if (viewportWidth <= 0 || viewportHeight <= 0) {
-            onResult(null)
+            onResult(FigurePickResult.Miss)
             return
         }
         val px = x.coerceIn(0, viewportWidth - 1)
         val pickY = (viewportHeight - 1 - y).coerceIn(0, viewportHeight - 1)
         view.pick(px, pickY, pickHandler) { result ->
             val entity = result.renderable
-            // 远端替身不参与本机手办的摸头/牵手拾取，互动走名牌面板
-            if (entity == 0 || entity == groundEntity || entity in remoteGroup.visibleRenderableEntities || asset == null) {
-                onResult(null)
-            } else {
-                onResult(classifyPart(entity, x.toFloat(), y.toFloat()))
+            // 先解析远端替身：命中可见实例时直接走互动面板链路；不可见（视野外 scale=0）时保持 Miss
+            val remoteId = remoteGroup.remoteIdForEntity(entity)
+            when {
+                remoteId != null -> onResult(FigurePickResult.RemoteAvatar(remoteId))
+                // 本机手办资产未就绪、点到空白/地面、或点到被剔除的远端实体：均不触发部位触摸
+                entity == 0 || entity == groundEntity ||
+                    entity in remoteGroup.visibleRenderableEntities || asset == null ->
+                    onResult(FigurePickResult.Miss)
+                else -> onResult(FigurePickResult.LocalPart(classifyPart(entity, x.toFloat(), y.toFloat())))
             }
         }
     }

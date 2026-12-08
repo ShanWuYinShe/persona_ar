@@ -11,7 +11,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import com.google.android.filament.android.UiHelper
 import com.persona.ar.data.model.PersonaModelManifest
-import com.persona.ar.data.model.TouchPart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -28,7 +27,7 @@ fun FilamentFigureView(
     activeModel: PersonaModelManifest? = null,
     modifier: Modifier = Modifier,
     onHeadScreenPosition: ((Float, Float) -> Unit)? = null,
-    onPickPartRequestReady: (((Int, Int, (TouchPart?) -> Unit) -> Unit) -> Unit)? = null,
+    onPickPartRequestReady: (((Int, Int, (FigurePickResult) -> Unit) -> Unit) -> Unit)? = null,
     onFigureCaptureReady: (((() -> Bitmap?)) -> Unit)? = null
 ) {
     val context = LocalContext.current
