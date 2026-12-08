@@ -1,0 +1,128 @@
+# PersonaAR 生产站点编排：ar.chaoset.com 独立站（约定见 web-service-conventions）。
+# 链路：Cloudflare（proxied AAAA + Authenticated Origin Pulls mTLS）
+#       → 宿主 ipvlan_docker IPv6 → nginx:443 → persona-brain:8000（bridge 内网）。
+#
+# 当前阶段：服务器上从源码构建（deploy/ 与 server/ 一并同步）；
+# 长期目标为服务器只 pull 版本化镜像，切换方式见 README.md。
+
+name: persona_ar
+
+services:
+  # 情感大脑后端：仅容器网络可达，不 publish 端口；数据目录持久化到 ./data。
+  persona-brain:
+    image: persona-brain:${IMAGE_TAG:-local}
+    build:
+      context: ../server
+      dockerfile: Dockerfile
+      args:
+        APP_VERSION: ${APP_VERSION:-2.3.0-dev}
+    container_name: persona_ar_brain
+    restart: unless-stopped
+    init: true
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - ALL
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "1.0"
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    environment:
+      - TZ=Asia/Shanghai
+      - HOST=0.0.0.0
+      - PORT=8000
+      # 大模型：留空 key 自动回退内置规则情感大脑
+      - LLM_PROVIDER=${LLM_PROVIDER:-auto}
+      - LLM_API_KEY=${LLM_API_KEY:-}
+      - LLM_BASE_URL=${LLM_BASE_URL:-https://api.deepseek.com}
+      - LLM_MODEL=${LLM_MODEL:-deepseek-chat}
+      # 语音识别
+      - ASR_PROVIDER=${ASR_PROVIDER:-auto}
+      - ASR_API_KEY=${ASR_API_KEY:-}
+      - ASR_BASE_URL=${ASR_BASE_URL:-https://api.openai.com/v1}
+      - ASR_MODEL=${ASR_MODEL:-whisper-1}
+      - ASR_LANGUAGE=${ASR_LANGUAGE:-zh}
+      # 语音合成：默认免费 Edge 在线语音，需容器出网访问 speech.platform.bing.com
+      - TTS_ENABLED=${TTS_ENABLED:-true}
+      - TTS_PROVIDER=${TTS_PROVIDER:-edge}
+      - TTS_VOICE=${TTS_VOICE:-zh-CN-XiaoyiNeural}
+      - TTS_EDGE_FORMAT=${TTS_EDGE_FORMAT:-mp3-hq}
+      - TTS_PROXY=${TTS_PROXY:-}
+      - TTS_BASE_URL=${TTS_BASE_URL:-https://api.openai.com/v1}
+      - TTS_API_KEY=${TTS_API_KEY:-}
+      - TTS_MODEL=${TTS_MODEL:-tts-1}
+      - TTS_OPENAI_VOICE=${TTS_OPENAI_VOICE:-alloy}
+    volumes:
+      - ./data:/app/data
+    networks:
+      - edge
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  # 边缘网关：仅 IPv6:443 对外（经 ipvlan 直连），另开 127.0.0.1:8080 健康探针。
+  nginx:
+    image: persona-ar-nginx:${IMAGE_TAG:-local}
+    build:
+      context: ./nginx
+      args:
+        NGINX_VERSION: ${NGINX_VERSION:-1.30.4}
+        APK_MIRROR: ${APK_MIRROR:-mirrors.aliyun.com}
+    restart: unless-stopped
+    init: true
+    environment:
+      - TZ=Asia/Shanghai
+      - AR_DOMAIN=${AR_DOMAIN:?AR_DOMAIN 未设置，请先创建 deploy/.env}
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+          cpus: "0.5"
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - ALL
+    cap_add:
+      # master 需读取属主为宿主用户的 0600 证书私钥（无 DAC_OVERRIDE 会 Permission denied 崩溃）
+      - CHOWN
+      - SETGID
+      - SETUID
+      - DAC_OVERRIDE
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    volumes:
+      - ./cert:/etc/nginx/certs:ro
+      - ./cert/cloudflare-origin-pull.pem:/etc/nginx/cloudflare-origin-pull.pem:ro
+    networks:
+      edge:
+      ipvlan_docker:
+        ipv6_address: ${AR_IPV6:?AR_IPV6 未设置，请先创建 deploy/.env}
+    depends_on:
+      persona-brain:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/nginx-health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+networks:
+  # 边缘：nginx ↔ persona-brain（bridge NAT，后端出站走 IPv4）
+  edge:
+    driver: bridge
+  # 宿主 IPv6 L3 直连网络（external，与 workwork/chaoset/media/music/game 站共用寻址池）
+  ipvlan_docker:
+    external: true

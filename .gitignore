@@ -44,3 +44,8 @@ ENV/
 # Server Runtime Data & Audio Cache
 /server/data/
 server/**/data/
+
+# 生产部署：证书/私钥、运行时数据与本地环境变量一律不入库
+/deploy/cert/
+/deploy/data/
+/deploy/.env

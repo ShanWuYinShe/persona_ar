@@ -1,0 +1,85 @@
+# PersonaAR 边缘网关配置（ar.chaoset.com）。
+# ${AR_DOMAIN} 由官方镜像 entrypoint envsubst 注入；nginx 运行时变量不在替换列表中。
+
+# WebSocket：按客户端 Upgrade 头决定 Connection 取值。
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+server {
+    # 容器内健康探针（compose healthcheck 使用）；不对外。
+    listen 127.0.0.1:8080;
+    server_name localhost;
+    access_log off;
+
+    location = /nginx-health {
+        return 204;
+    }
+}
+
+server {
+    # 仅 IPv6 监听：公网入口是 Cloudflare → 本机 IPv6（ipvlan L3 直连）。
+    listen [::]:443 ssl;
+    http2 on;
+    server_name ${AR_DOMAIN};
+
+    server_tokens off;
+
+    ssl_certificate /etc/nginx/certs/cert.pem;
+    ssl_certificate_key /etc/nginx/certs/cert.key;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers off;
+    ssl_session_cache shared:SSL:10m;
+    ssl_session_tickets off;
+    ssl_session_timeout 4h;
+
+    # Cloudflare Authenticated Origin Pulls（mTLS）：只接受携带 CF 客户端证书的握手。
+    # 直连源站无客户端证书会被拒绝（400），这是本站除 CF 之外的唯一入口闸。
+    ssl_client_certificate /etc/nginx/cloudflare-origin-pull.pem;
+    ssl_verify_client on;
+
+    # real_ip：用 CF-Connecting-IP 还原真实客户端地址，并限制可信来源为 CF 网段。
+    include /etc/nginx/cloudflare-ips.conf;
+
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    add_header Permissions-Policy "camera=(self), microphone=(self), geolocation=()" always;
+
+    client_max_body_size 16m;
+
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Host $host;
+    proxy_read_timeout 600s;
+    proxy_send_timeout 600s;
+
+    # 变量形式 upstream 在运行期解析，必须显式指定 docker 内嵌 DNS。
+    resolver 127.0.0.11 valid=30s;
+    set $persona_upstream persona-brain:8000;
+
+    # 存活探针：无鉴权，直接透传后端 /healthz。
+    location = /healthz {
+        proxy_pass http://$persona_upstream;
+    }
+
+    # 共享空间位姿广播：WebSocket Upgrade + 长连接超时。
+    location = /api/v1/space/ws {
+        proxy_pass http://$persona_upstream;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_buffering off;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+
+    # 其余业务 API 原样透传（/api/v1/*，含 /healthz 之外的探针语义）。
+    location / {
+        proxy_pass http://$persona_upstream;
+    }
+}
