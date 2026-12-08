@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -246,10 +247,12 @@ fun PersonaMainScreen(
                 calibrationPoints = uiState.spaceState.calibrationScreens,
                 onCalibrationTap = { x, y -> viewModel.onSpaceCalibrationTap(x, y) },
                 remoteFigures = remoteFigures,
+                showGuideHints = uiState.showGuideHints && isUiVisible,
+                showDirectionHint = uiState.showDirectionHint && isUiVisible,
                 modifier = Modifier.fillMaxSize()
             )
             // 2.2 附近替身名牌层：在 3D 手办层之上、HUD 之下，只有名牌自身接收点击
-            if (remoteAvatars.isNotEmpty()) {
+            if (uiState.showNearbyTags && remoteAvatars.isNotEmpty()) {
                 RemoteAvatarTags(
                     avatars = remoteAvatars,
                     onAvatarTap = { id -> viewModel.setSpaceInteractionTarget(id) },
@@ -567,6 +570,67 @@ fun PersonaMainScreen(
                             .padding(horizontal = 5.dp, vertical = 1.dp)
                     )
                 }
+
+                // M. 一键沉浸：隐藏全部 HUD，只保留实景与手办
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xE6FFFDF9))
+                            .border(1.8.dp, Color(0xFF281C38), CircleShape)
+                            .clickable { isUiVisible = false },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.VisibilityOff,
+                            contentDescription = "一键沉浸模式",
+                            tint = Color(0xFF281C38),
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Text(
+                        text = "沉浸",
+                        color = Color.White,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(0xAA281C38))
+                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                    )
+                }
+            }
+        }
+
+        // 5.1 沉浸模式退出入口：HUD 隐藏后保留一个轻量按钮，不用只靠双击摸索
+        if (!isUiVisible) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 92.dp, end = 16.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(Color(0xCC281C38))
+                    .clickable { isUiVisible = true }
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Visibility,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "退出沉浸",
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                )
             }
         }
 
@@ -872,6 +936,9 @@ fun PersonaMainScreen(
                 currentStance = uiState.spatialAnchor.skeletonStance,
                 currentVoiceMode = uiState.voiceMode,
                 currentBubbleMode = uiState.bubbleDisplayMode,
+                currentShowDirectionHint = uiState.showDirectionHint,
+                currentShowGuideHints = uiState.showGuideHints,
+                currentShowNearbyTags = uiState.showNearbyTags,
                 currentServerUrl = uiState.serverBaseUrl,
                 isServerReachable = uiState.isServerReachable,
                 isServerProbing = uiState.isServerProbing,
@@ -889,6 +956,9 @@ fun PersonaMainScreen(
                 onDismiss = { viewModel.setSettingsOpen(false) },
                 onSelectVoiceMode = { mode -> viewModel.setVoiceMode(mode) },
                 onSelectBubbleMode = { mode -> viewModel.setBubbleDisplayMode(mode) },
+                onToggleDirectionHint = { enabled -> viewModel.setShowDirectionHint(enabled) },
+                onToggleGuideHints = { enabled -> viewModel.setShowGuideHints(enabled) },
+                onToggleNearbyTags = { enabled -> viewModel.setShowNearbyTags(enabled) },
                 onUpdateServerUrl = { url -> viewModel.updateServerUrl(url) },
                 onTestServerConnection = { url, lp, lbu, lk, lm ->
                     viewModel.testServerConnection(url, lp, lbu, lk, lm)

@@ -24,6 +24,12 @@ data class PersonaSettingsSnapshot(
     @SerializedName("asr_language") val asrLanguage: String = "zh",
     @SerializedName("voice_mode") val voiceMode: String = VoiceMode.CONTINUOUS_NATURAL.name,
     @SerializedName("bubble_display_mode") val bubbleDisplayMode: String = BubbleDisplayMode.PERSISTENT.name,
+    /** 出画方位提示（屏幕正中央箭头）是否显示 */
+    @SerializedName("show_direction_hint") val showDirectionHint: Boolean = true,
+    /** 顶部 AR 状态引导胶囊是否显示 */
+    @SerializedName("show_guide_hints") val showGuideHints: Boolean = true,
+    /** 附近同房间替身名牌是否显示 */
+    @SerializedName("show_nearby_tags") val showNearbyTags: Boolean = true,
     @SerializedName("active_model_id") val activeModelId: String = "hoshino",
     @SerializedName("installed_model_ids") val installedModelIds: List<String> = listOf("hoshino", "luna"),
     @SerializedName("bond_level") val bondLevel: Int = 1,

@@ -72,12 +72,12 @@ private val DirectionPillBackground = Color(0xEBFFFFFF)
 private val BearingSectors = listOf("正前方", "右前方", "右侧", "右后方", "正后方", "左后方", "左侧", "左前方")
 
 /**
- * 出画精确方位箭头：角色被移出相机视野后，在屏幕安全区内指示伙伴的真实方位与距离。
+ * 出画精确方位箭头：角色被移出相机视野后，在屏幕正中央指示伙伴的真实方位与距离。
  *
  * 设计要点：
  * - 仅当 visible && anchor.isAnchored && !anchor.isInView 时绘制，入画瞬间自动消失，不遮挡真实模型；
  * - 纯 Canvas 绘制（Path 箭头 + 渐变拖尾 + 罗盘刻度），不依赖图标字体，也不新增任何第三方库；
- * - 命中目标在身后（|方位角| > 90°）时箭头贴住左右边缘，避免归一化后整条方向线塌缩到屏幕中心；
+ * - 箭头固定在屏幕正中央，只旋转方向、不贴边，避免被屏幕边缘与悬浮按钮遮挡；
  * - 整层不挂 pointerInput / clickable，所有触摸事件继续穿透到下层 AR 手势层；
  * - 无障碍语义提供一句完整播报（名称 + 方位 + 距离 + 仰角）。
  *
@@ -128,16 +128,11 @@ fun SpatialDirectionIndicator(
         // 兜底无界约束：测试/预览里若没给固定尺寸，按常见手机比例估算，避免 Infinity 参与布局运算
         val screenWidthDp = if (maxWidth.value.isFinite() && maxWidth > 0.dp) maxWidth else 360.dp
         val screenHeightDp = if (maxHeight.value.isFinite() && maxHeight > 0.dp) maxHeight else 640.dp
-        // 右侧有竖排操作栏，箭头水平安全区让出 92dp，避免指向箭头被按钮遮住
-        val horizontalInsetPx = with(density) { 92.dp.toPx() }
-        val verticalInsetPx = with(density) { 120.dp.toPx() }
         val geometry = computeSpatialArrowGeometry(
             bearingDegrees = anchor.bearingDegrees,
             elevationDegrees = anchor.elevationDegrees,
             widthPx = with(density) { screenWidthDp.toPx() },
-            heightPx = with(density) { screenHeightDp.toPx() },
-            horizontalInsetPx = horizontalInsetPx,
-            verticalInsetPx = verticalInsetPx
+            heightPx = with(density) { screenHeightDp.toPx() }
         )
 
         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -146,28 +141,21 @@ fun SpatialDirectionIndicator(
                 bearingDegrees = anchor.bearingDegrees,
                 elevationDegrees = anchor.elevationDegrees,
                 widthPx = size.width,
-                heightPx = size.height,
-                horizontalInsetPx = horizontalInsetPx,
-                verticalInsetPx = verticalInsetPx
+                heightPx = size.height
             )
             drawSpatialArrow(canvasGeometry, pulse)
         }
 
-        // 信息胶囊跟随箭头，并 clamp 在安全区内：左右留 12dp，上下留 100dp（避开状态栏与底部输入栏）
+        // 信息胶囊固定放在屏幕中心箭头正下方，只在极端小屏时做边界兜底
         val pillWidthDp = with(density) { pillSizePx.width.toDp() }
         val pillHeightDp = with(density) { pillSizePx.height.toDp() }
         val arrowXDp = with(density) { geometry.arrowX.toDp() }
         val arrowYDp = with(density) { geometry.arrowY.toDp() }
         val minHorizontalPadding = 12.dp
-        val maxPillLeft = (screenWidthDp - 92.dp - pillWidthDp).coerceAtLeast(minHorizontalPadding)
+        val maxPillLeft = (screenWidthDp - minHorizontalPadding - pillWidthDp).coerceAtLeast(minHorizontalPadding)
         val minVerticalPadding = 100.dp
         val maxPillTop = (screenHeightDp - minVerticalPadding - pillHeightDp).coerceAtLeast(minVerticalPadding)
-        // 箭头在屏幕上半部时胶囊放它下方，否则放到上方，避免胶囊压住箭头本体
-        val rawPillTop = if (arrowYDp <= screenHeightDp / 2f) {
-            arrowYDp + 18.dp
-        } else {
-            arrowYDp - 18.dp - pillHeightDp
-        }
+        val rawPillTop = arrowYDp + 64.dp
 
         Column(
             modifier = Modifier
@@ -281,9 +269,10 @@ private fun formatAngleDegrees(deg: Float): String {
 
 /**
  * 箭头在屏幕上的落点与朝向（纯几何）：
- * - 水平分量 = sin(方位角)，|方位角| > 90°（目标在身后）时贴住左右边缘；
+ * - 箭头固定落在屏幕正中央，不再贴屏幕边缘；
+ * - 水平分量 = sin(方位角)，|方位角| > 90°（目标在身后）时用正负号保持左右朝向；
  * - 垂直分量 = -sin(仰角)，仰角为视空间角度（正=画面中心上方），箭头严格跟随上/下；
- * - 归一化后投影到以屏幕中心为圆心、rx = w/2 - 56dp、ry = h/2 - 120dp 的椭圆边缘。
+ * - 方向向量归一化后只用于旋转箭头，不参与屏幕位置计算。
  */
 private data class SpatialArrowGeometry(
     val arrowX: Float,
@@ -297,9 +286,7 @@ private fun computeSpatialArrowGeometry(
     bearingDegrees: Float,
     elevationDegrees: Float,
     widthPx: Float,
-    heightPx: Float,
-    horizontalInsetPx: Float,
-    verticalInsetPx: Float
+    heightPx: Float
 ): SpatialArrowGeometry {
     val bearingRad = bearingDegrees * PI / 180.0
     val elevationRad = elevationDegrees * PI / 180.0
@@ -314,11 +301,9 @@ private fun computeSpatialArrowGeometry(
         ux = 0f
         uy = -1f
     }
-    val radiusX = (widthPx / 2f - horizontalInsetPx).coerceAtLeast(24f)
-    val radiusY = (heightPx / 2f - verticalInsetPx).coerceAtLeast(24f)
     return SpatialArrowGeometry(
-        arrowX = widthPx / 2f + ux * radiusX,
-        arrowY = heightPx / 2f + uy * radiusY,
+        arrowX = widthPx / 2f,
+        arrowY = heightPx / 2f,
         directionX = ux,
         directionY = uy,
         angleDegrees = (atan2(uy, ux) * 180.0 / PI).toFloat()

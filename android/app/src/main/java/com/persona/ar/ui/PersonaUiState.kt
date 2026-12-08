@@ -37,6 +37,10 @@ data class PersonaUiState(
     // 对讲模式与气泡策略（设置中可调）
     val voiceMode: VoiceMode = VoiceMode.CONTINUOUS_NATURAL,
     val bubbleDisplayMode: BubbleDisplayMode = BubbleDisplayMode.PERSISTENT,
+    // 画面 HUD 显示开关（设置中可调，持久化）
+    val showDirectionHint: Boolean = true,
+    val showGuideHints: Boolean = true,
+    val showNearbyTags: Boolean = true,
     // 实时录音/对讲状态与音浪跳动柱
     val isRecording: Boolean = false,
     val isContinuousActive: Boolean = false,
