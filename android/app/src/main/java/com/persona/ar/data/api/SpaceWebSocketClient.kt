@@ -210,12 +210,13 @@ class SpaceWebSocketClient {
 
     /**
      * 发起攻击或格挡。
-     * 攻击必须带目标；格挡不需要 target_id。冷却与伤害由服务端裁定，本地只做参数防呆。
+     * 竞技模式攻击必须带目标；练习模式没有真人对手，允许 target_id 为空（服务端会忽略）。
+     * 格挡不需要 target_id。冷却与伤害由服务端裁定，本地只做参数防呆。
      */
-    fun battleAction(action: String, targetId: String) {
+    fun battleAction(action: String, targetId: String, practice: Boolean = false) {
         if (!connected) return
         if (!SpaceBattleAction.isSupported(action)) return
-        if (action == SpaceBattleAction.ATTACK && targetId.isBlank()) return
+        if (action == SpaceBattleAction.ATTACK && targetId.isBlank() && !practice) return
         val payload = JSONObject().apply {
             put("type", "battle_action")
             put("action", action)

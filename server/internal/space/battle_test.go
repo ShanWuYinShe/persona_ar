@@ -29,16 +29,160 @@ func TestBattleStartRules(t *testing.T) {
 	if msg.Kind != "started" || msg.HPs[host.SelfID] != BattleMaxHP || msg.HPs[guest.SelfID] != BattleMaxHP {
 		t.Fatalf("初始对战状态异常: %+v", msg)
 	}
+	if msg.Practice || msg.DummyHP != 0 {
+		t.Fatalf("两人及以上应保持竞技对战，不应进入练习模式: %+v", msg)
+	}
 	if _, err := h.StartBattle(host.RoomID, host.SelfID); err != ErrBattleAlreadyActive {
 		t.Fatalf("重复开始应失败，got %v", err)
 	}
 }
 
-func TestBattleNeedsTwoPlayers(t *testing.T) {
+func TestBattleSoloStartsPractice(t *testing.T) {
 	h := newTestHub(t)
 	solo := h.CreateRoom("单人", "hoshino")
-	if _, err := h.StartBattle(solo.RoomID, solo.SelfID); err != ErrBattleNotEnoughPlayers {
-		t.Fatalf("单人房间开始对战应失败，got %v", err)
+	msg, err := h.StartBattle(solo.RoomID, solo.SelfID)
+	if err != nil {
+		t.Fatalf("单人房间开始练习失败: %v", err)
+	}
+	if msg.Kind != "started" || !msg.Practice {
+		t.Fatalf("单人开局应进入练习模式: %+v", msg)
+	}
+	if msg.DummyHP != BattleMaxHP {
+		t.Fatalf("训练木桩初始血量应为 %d，got %d", BattleMaxHP, msg.DummyHP)
+	}
+	if msg.HPs[solo.SelfID] != BattleMaxHP {
+		t.Fatalf("练习模式自己仍应满血: %+v", msg.HPs)
+	}
+	snapshot, err := h.Snapshot(solo.RoomID, solo.SelfID)
+	if err != nil {
+		t.Fatalf("读取快照失败: %v", err)
+	}
+	if snapshot.Battle == nil || !snapshot.Battle.Practice || snapshot.Battle.DummyHP != BattleMaxHP {
+		t.Fatalf("快照应携带练习模式标记与木桩血量: %+v", snapshot.Battle)
+	}
+	if _, err := h.StartBattle(solo.RoomID, solo.SelfID); err != ErrBattleAlreadyActive {
+		t.Fatalf("重复开始应失败，got %v", err)
+	}
+}
+
+func TestPracticeAttackDummyAndReset(t *testing.T) {
+	h := newTestHub(t)
+	solo := h.CreateRoom("单人", "hoshino")
+	base := time.Unix(1_700_000_000, 0)
+	h.now = func() time.Time { return base }
+	if _, err := h.StartBattle(solo.RoomID, solo.SelfID); err != nil {
+		t.Fatalf("开始练习失败: %v", err)
+	}
+
+	// 练习模式忽略 target_id：空目标也直接结算到木桩。
+	msg, err := h.BattleAction(solo.RoomID, solo.SelfID, "", "attack")
+	if err != nil {
+		t.Fatalf("攻击木桩失败: %v", err)
+	}
+	if msg.Kind != "hit" || !msg.Practice || msg.Damage != BattleAttackDamage {
+		t.Fatalf("木桩受击帧异常: %+v", msg)
+	}
+	if msg.DummyHP != BattleMaxHP-BattleAttackDamage {
+		t.Fatalf("木桩血量结算异常: got %d", msg.DummyHP)
+	}
+	if msg.HPs[solo.SelfID] != BattleMaxHP {
+		t.Fatalf("练习模式不应扣自己的血: %+v", msg.HPs)
+	}
+	if _, err := h.BattleAction(solo.RoomID, solo.SelfID, "", "attack"); err != ErrBattleCooldown {
+		t.Fatalf("攻击冷却应照常生效，got %v", err)
+	}
+
+	// 连续攻击到木桩归零：应广播 dummy_down 并重置为满血，对战保持进行中。
+	var down *BattleMessage
+	for i := 0; i < 30; i++ {
+		h.now = func() time.Time {
+			return base.Add(time.Duration(i+2) * (BattleAttackCooldown + time.Second))
+		}
+		msg, err := h.BattleAction(solo.RoomID, solo.SelfID, "p_ignored", "attack")
+		if err != nil {
+			t.Fatalf("第 %d 次攻击木桩失败: %v", i, err)
+		}
+		if msg.Kind == "dummy_down" {
+			down = msg
+			break
+		}
+		if msg.Kind == "ended" {
+			t.Fatalf("练习模式不应自动结束: %+v", msg)
+		}
+	}
+	if down == nil {
+		t.Fatalf("木桩应在 30 次攻击内被击倒")
+	}
+	if down.DummyHP != BattleMaxHP {
+		t.Fatalf("木桩倒地后应重置为 %d，got %d", BattleMaxHP, down.DummyHP)
+	}
+	snapshot, err := h.Snapshot(solo.RoomID, solo.SelfID)
+	if err != nil {
+		t.Fatalf("读取快照失败: %v", err)
+	}
+	if snapshot.Battle == nil || !snapshot.Battle.Active || !snapshot.Battle.Practice {
+		t.Fatalf("木桩重置后练习应继续: %+v", snapshot.Battle)
+	}
+}
+
+func TestPracticeGuardAndHostEnd(t *testing.T) {
+	h := newTestHub(t)
+	solo := h.CreateRoom("单人", "hoshino")
+	base := time.Unix(1_700_000_000, 0)
+	h.now = func() time.Time { return base }
+	if _, err := h.StartBattle(solo.RoomID, solo.SelfID); err != nil {
+		t.Fatalf("开始练习失败: %v", err)
+	}
+	guard, err := h.BattleAction(solo.RoomID, solo.SelfID, "", "guard")
+	if err != nil {
+		t.Fatalf("练习模式格挡失败: %v", err)
+	}
+	if guard.Kind != "guard" || !guard.Practice {
+		t.Fatalf("格挡帧异常: %+v", guard)
+	}
+	if guard.HPs[solo.SelfID] != BattleMaxHP {
+		t.Fatalf("格挡不应改变自身血量: %+v", guard.HPs)
+	}
+	if _, err := h.BattleAction(solo.RoomID, solo.SelfID, "", "guard"); err != ErrBattleCooldown {
+		t.Fatalf("格挡冷却应照常生效，got %v", err)
+	}
+
+	ended, err := h.EndBattle(solo.RoomID, solo.SelfID)
+	if err != nil {
+		t.Fatalf("房主结束练习失败: %v", err)
+	}
+	if ended.Kind != "ended" || ended.WinnerID != "" || !ended.Practice {
+		t.Fatalf("练习结束帧异常: %+v", ended)
+	}
+	snapshot, err := h.Snapshot(solo.RoomID, solo.SelfID)
+	if err != nil {
+		t.Fatalf("读取快照失败: %v", err)
+	}
+	if snapshot.Battle == nil || snapshot.Battle.Active || !snapshot.Battle.Practice {
+		t.Fatalf("练习结束后 active 应为 false 且保留练习标记: %+v", snapshot.Battle)
+	}
+}
+
+func TestPracticeStaysWhenPeerJoins(t *testing.T) {
+	h := newTestHub(t)
+	solo := h.CreateRoom("单人", "hoshino")
+	if _, err := h.StartBattle(solo.RoomID, solo.SelfID); err != nil {
+		t.Fatalf("开始练习失败: %v", err)
+	}
+	guest, err := h.JoinRoom(solo.Code, "访客", "luna")
+	if err != nil {
+		t.Fatalf("访客加入失败: %v", err)
+	}
+	// 第二人加入不自动切换模式：仍是练习，攻击继续打木桩。
+	msg, err := h.BattleAction(solo.RoomID, solo.SelfID, guest.SelfID, "attack")
+	if err != nil {
+		t.Fatalf("练习中攻击失败: %v", err)
+	}
+	if !msg.Practice || msg.DummyHP != BattleMaxHP-BattleAttackDamage {
+		t.Fatalf("第二人加入后应保持练习模式: %+v", msg)
+	}
+	if msg.HPs[guest.SelfID] != BattleMaxHP {
+		t.Fatalf("练习模式不应伤害新加入成员: %+v", msg.HPs)
 	}
 }
 
@@ -80,6 +224,9 @@ func TestBattleAttackCooldownAndGuard(t *testing.T) {
 	h.now = func() time.Time { return base.Add(30 * time.Second) }
 	if _, err := h.BattleAction(host.RoomID, host.SelfID, host.SelfID, "attack"); err != ErrBattleInvalidTarget {
 		t.Fatalf("攻击自己应失败，got %v", err)
+	}
+	if _, err := h.BattleAction(host.RoomID, host.SelfID, "", "attack"); err != ErrBattleInvalidTarget {
+		t.Fatalf("竞技模式空目标应失败，got %v", err)
 	}
 	if _, err := h.BattleAction(host.RoomID, host.SelfID, "p_missing", "attack"); err != ErrBattleInvalidTarget {
 		t.Fatalf("攻击不存在目标应失败，got %v", err)

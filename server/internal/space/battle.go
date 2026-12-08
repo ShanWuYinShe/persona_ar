@@ -7,6 +7,7 @@ import (
 )
 
 // 对战 v1 规则：固定伤害、短冷却、格挡减伤；胜负由服务端裁定后广播。
+// 房间只有 1 人时进入练习模式：没有真人对手，攻击一律打到训练木桩。
 const (
 	// BattleMaxHP 满血血量。
 	BattleMaxHP = 100
@@ -22,23 +23,25 @@ const (
 
 // 对战相关错误。
 var (
-	ErrBattleNotHost          = errors.New("只有房主可以开始或结束对战")
-	ErrBattleAlreadyActive    = errors.New("对战已经开始")
-	ErrBattleNotActive        = errors.New("对战尚未开始")
-	ErrBattleNotEnoughPlayers = errors.New("房间至少需要 2 名成员才能开始对战")
-	ErrBattleCooldown         = errors.New("技能冷却中，请稍候")
-	ErrBattleInvalidTarget    = errors.New("攻击目标无效")
-	ErrBattleTargetDead       = errors.New("目标已经倒下")
-	ErrBattleDefeated         = errors.New("你已经倒下，无法行动")
-	ErrBattleUnknownAction    = errors.New("不支持的对战动作")
+	ErrBattleNotHost       = errors.New("只有房主可以开始或结束对战")
+	ErrBattleAlreadyActive = errors.New("对战已经开始")
+	ErrBattleNotActive     = errors.New("对战尚未开始")
+	ErrBattleCooldown      = errors.New("技能冷却中，请稍候")
+	ErrBattleInvalidTarget = errors.New("攻击目标无效")
+	ErrBattleTargetDead    = errors.New("目标已经倒下")
+	ErrBattleDefeated      = errors.New("你已经倒下，无法行动")
+	ErrBattleUnknownAction = errors.New("不支持的对战动作")
 )
 
 // BattleState 房间对战状态；Active 为 false 表示上一局已结束。
+// Practice 为 true 时是单人练习：没有真人对手，DummyHP 是训练木桩的血量。
 type BattleState struct {
 	Active    bool           `json:"active"`
 	StartedAt int64          `json:"started_at"`
 	EndedAt   int64          `json:"ended_at,omitempty"`
 	WinnerID  string         `json:"winner_id,omitempty"`
+	Practice  bool           `json:"practice"`
+	DummyHP   int            `json:"dummy_hp"`
 	HPs       map[string]int `json:"hps"`
 }
 
@@ -54,7 +57,8 @@ func (b *BattleState) clone() *BattleState {
 	return &copy
 }
 
-// BattleMessage 对战下行帧：started / hit / down / ended / guard。
+// BattleMessage 对战下行帧：started / hit / down / dummy_down / ended / guard。
+// 练习模式下 Practice 为 true，DummyHP 携带木桩剩余血量（下行帧里 0 表示非练习）。
 type BattleMessage struct {
 	Type     string         `json:"type"`
 	Kind     string         `json:"kind"`
@@ -64,6 +68,8 @@ type BattleMessage struct {
 	TargetID string         `json:"target_id,omitempty"`
 	Action   string         `json:"action,omitempty"`
 	Damage   int            `json:"damage,omitempty"`
+	Practice bool           `json:"practice,omitempty"`
+	DummyHP  int            `json:"dummy_hp,omitempty"`
 	HPs      map[string]int `json:"hps"`
 	WinnerID string         `json:"winner_id,omitempty"`
 	At       int64          `json:"at"`
@@ -107,6 +113,7 @@ func (h *Hub) broadcastBattleLocked(r *room, msg *BattleMessage) {
 }
 
 // StartBattle 由房主发起：所有在场成员满血入场。
+// 房间里只有房主自己时进入练习模式（训练木桩），2 人及以上保持竞技对战。
 func (h *Hub) StartBattle(roomID, byID string) (*BattleMessage, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -125,10 +132,6 @@ func (h *Hub) StartBattle(roomID, byID string) (*BattleMessage, error) {
 	if r.battle != nil && r.battle.Active {
 		return nil, ErrBattleAlreadyActive
 	}
-	if len(r.participants) < 2 {
-		return nil, ErrBattleNotEnoughPlayers
-	}
-
 	now := h.now().UnixMilli()
 	for _, q := range r.participants {
 		q.battleHP = BattleMaxHP
@@ -137,7 +140,19 @@ func (h *Hub) StartBattle(roomID, byID string) (*BattleMessage, error) {
 		q.nextAttackAt = 0
 		q.nextGuardAt = 0
 	}
-	r.battle = &BattleState{Active: true, StartedAt: now, HPs: battleHPs(r)}
+	// 单人房间进入练习模式：没有真人对手，攻击打向 100 血的训练木桩。
+	practice := len(r.participants) < 2
+	dummyHP := 0
+	if practice {
+		dummyHP = BattleMaxHP
+	}
+	r.battle = &BattleState{
+		Active:    true,
+		StartedAt: now,
+		Practice:  practice,
+		DummyHP:   dummyHP,
+		HPs:       battleHPs(r),
+	}
 
 	msg := &BattleMessage{
 		Type:     "battle",
@@ -145,6 +160,8 @@ func (h *Hub) StartBattle(roomID, byID string) (*BattleMessage, error) {
 		RoomID:   r.id,
 		FromID:   p.id,
 		FromName: p.displayName,
+		Practice: practice,
+		DummyHP:  dummyHP,
 		HPs:      battleHPs(r),
 		At:       now,
 	}
@@ -189,6 +206,8 @@ func (h *Hub) BattleAction(roomID, fromID, targetID, action string) (*BattleMess
 			FromID:   p.id,
 			FromName: p.displayName,
 			Action:   "guard",
+			Practice: b.Practice,
+			DummyHP:  b.DummyHP,
 			HPs:      battleHPs(r),
 			At:       now,
 		}
@@ -197,6 +216,33 @@ func (h *Hub) BattleAction(roomID, fromID, targetID, action string) (*BattleMess
 	case "attack":
 		if now < p.nextAttackAt {
 			return nil, ErrBattleCooldown
+		}
+		if b.Practice {
+			// 练习模式无真人对手：忽略 target_id，伤害全部结算到训练木桩。
+			// 攻击冷却照常生效；木桩被击倒后立即回满并广播 dummy_down。
+			damage := BattleAttackDamage
+			p.nextAttackAt = now + BattleAttackCooldown.Milliseconds()
+			b.DummyHP -= damage
+			kind := "hit"
+			if b.DummyHP <= 0 {
+				b.DummyHP = BattleMaxHP
+				kind = "dummy_down"
+			}
+			msg := &BattleMessage{
+				Type:     "battle",
+				Kind:     kind,
+				RoomID:   r.id,
+				FromID:   p.id,
+				FromName: p.displayName,
+				Action:   "attack",
+				Damage:   damage,
+				Practice: true,
+				DummyHP:  b.DummyHP,
+				HPs:      battleHPs(r),
+				At:       now,
+			}
+			h.broadcastBattleLocked(r, msg)
+			return msg, nil
 		}
 		if targetID == "" || targetID == fromID {
 			return nil, ErrBattleInvalidTarget
@@ -278,12 +324,14 @@ func (h *Hub) EndBattle(roomID, byID string) (*BattleMessage, error) {
 	b.EndedAt = now
 	b.WinnerID = ""
 	msg := &BattleMessage{
-		Type:   "battle",
-		Kind:   "ended",
-		RoomID: r.id,
-		FromID: p.id,
-		HPs:    battleHPs(r),
-		At:     now,
+		Type:     "battle",
+		Kind:     "ended",
+		RoomID:   r.id,
+		FromID:   p.id,
+		Practice: b.Practice,
+		DummyHP:  b.DummyHP,
+		HPs:      battleHPs(r),
+		At:       now,
 	}
 	h.broadcastBattleLocked(r, msg)
 	return msg, nil
@@ -292,6 +340,10 @@ func (h *Hub) EndBattle(roomID, byID string) (*BattleMessage, error) {
 // battleOnParticipantRemovedLocked 在成员退出后裁定对战胜负，避免战斗卡死。
 func (h *Hub) battleOnParticipantRemovedLocked(r *room) {
 	if r.battle == nil || !r.battle.Active {
+		return
+	}
+	// 练习模式没有胜负，也不会因成员加入/离开自动结束。
+	if r.battle.Practice {
 		return
 	}
 	if battleAliveCount(r) > 1 {

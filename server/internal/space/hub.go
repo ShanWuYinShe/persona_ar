@@ -526,6 +526,12 @@ func (h *Hub) JoinRoomWithUser(code, displayName, personaID, userID string) (*Se
 
 	p := h.newParticipantLocked(r, displayName, personaID, userID, false)
 	h.addParticipantLocked(r, p)
+	// 练习对战进行中有新成员加入：新模式不自动切换，但新成员应满血入场，
+	// 避免快照里出现 0 血（房主结束练习后再开一局即可切回竞技）。
+	if r.battle != nil && r.battle.Active && r.battle.Practice {
+		p.battleHP = BattleMaxHP
+		p.battleAlive = true
+	}
 	// 房间坐标系可能已经存在：新成员此前不可能提交过校准点，因此无需重算变换。
 	h.broadcastSnapshotLocked(r)
 

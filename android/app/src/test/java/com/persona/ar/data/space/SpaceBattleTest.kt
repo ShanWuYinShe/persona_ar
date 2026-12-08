@@ -38,6 +38,23 @@ class SpaceBattleTest {
     }
 
     @Test
+    fun `practice snapshot deserializes practice flag and dummy hp`() {
+        val json = """{"room_id":"r_solo","code":"SOLO01","host_id":"p_h","calibrated":false,"participants":[],"battle":{"active":true,"started_at":1765000000000,"practice":true,"dummy_hp":86,"hps":{"p_h":100}}}"""
+        val battle = requireNotNull(gson.fromJson(json, SpaceSnapshot::class.java).battle)
+        assertTrue(battle.active)
+        assertTrue("单人开局应标记练习模式", battle.practice)
+        assertEquals(86, battle.dummyHp)
+        assertEquals(100, battle.hps["p_h"] ?: -1)
+    }
+
+    @Test
+    fun `competitive battle defaults practice flag and dummy hp`() {
+        val battle = requireNotNull(gson.fromJson(activeSnapshotJson, SpaceSnapshot::class.java).battle)
+        assertFalse("竞技对战不应带练习标记", battle.practice)
+        assertEquals(0, battle.dummyHp)
+    }
+
+    @Test
     fun `ended battle snapshot keeps winner id and ended at`() {
         val json = """{"room_id":"r_battle","code":"B7X2Q1","host_id":"p_h","calibrated":true,"participants":[],"battle":{"active":false,"started_at":1765000000000,"ended_at":1765000030000,"winner_id":"p_g","hps":{"p_h":0,"p_g":58}}}"""
         val battle = requireNotNull(gson.fromJson(json, SpaceSnapshot::class.java).battle)
@@ -91,6 +108,18 @@ class SpaceBattleTest {
     }
 
     @Test
+    fun `dummy down frame deserializes reset dummy hp`() {
+        val json = """{"type":"battle","kind":"dummy_down","room_id":"r_solo","from_id":"p_h","from_name":"小林","action":"attack","damage":14,"practice":true,"dummy_hp":100,"hps":{"p_h":100},"at":1765000009000}"""
+        val message = gson.fromJson(json, SpaceBattleMessage::class.java)
+        assertEquals(SpaceBattleKind.DUMMY_DOWN, message.kind)
+        assertTrue(message.practice)
+        assertEquals("木桩倒地后服务端会重置为满血", 100, message.dummyHp)
+        assertEquals(14, message.damage)
+        assertEquals("", message.targetId)
+        assertEquals("", message.winnerId)
+    }
+
+    @Test
     fun `hp percent clamps into zero to one hundred`() {
         assertEquals(100, SpaceBattleRules.hpPercent(100))
         assertEquals(86, SpaceBattleRules.hpPercent(86))
@@ -114,9 +143,10 @@ class SpaceBattleTest {
 
     @Test
     fun `battle kind and action whitelist match protocol`() {
-        assertEquals(listOf("started", "hit", "down", "ended", "guard"), SpaceBattleKind.ALL)
+        assertEquals(listOf("started", "hit", "down", "dummy_down", "ended", "guard"), SpaceBattleKind.ALL)
         assertTrue(SpaceBattleKind.isSupported("started"))
         assertTrue(SpaceBattleKind.isSupported("guard"))
+        assertTrue(SpaceBattleKind.isSupported("dummy_down"))
         assertFalse(SpaceBattleKind.isSupported("revive"))
         assertTrue(SpaceBattleAction.isSupported("attack"))
         assertTrue(SpaceBattleAction.isSupported("guard"))
