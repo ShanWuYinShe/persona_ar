@@ -274,7 +274,7 @@ private fun formatAngleDegrees(deg: Float): String {
  * - 垂直分量 = -sin(仰角)，仰角为视空间角度（正=画面中心上方），箭头严格跟随上/下；
  * - 方向向量归一化后只用于旋转箭头，不参与屏幕位置计算。
  */
-private data class SpatialArrowGeometry(
+internal data class SpatialArrowGeometry(
     val arrowX: Float,
     val arrowY: Float,
     val directionX: Float,
@@ -282,7 +282,7 @@ private data class SpatialArrowGeometry(
     val angleDegrees: Float
 )
 
-private fun computeSpatialArrowGeometry(
+internal fun computeSpatialArrowGeometry(
     bearingDegrees: Float,
     elevationDegrees: Float,
     widthPx: Float,

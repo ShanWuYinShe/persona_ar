@@ -1,6 +1,7 @@
 package com.persona.ar.ui.components
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -144,5 +145,39 @@ class SpatialDirectionIndicatorTest {
                 distanceMeters = 0f
             )
         )
+    }
+
+    @Test
+    fun `方位箭头与胶囊固定在屏幕正中央`() {
+        // 无论方位/仰角如何变化、屏幕比例如何，箭头的落点都必须严格是屏幕几何中心
+        val screens = listOf(1080f to 2340f, 1440f to 3120f, 720f to 1280f)
+        val directions = listOf(0f to 0f, 45f to 10f, -90f to -20f, 170f to 5f, -180f to 60f)
+        for ((w, h) in screens) {
+            for ((bearing, elevation) in directions) {
+                val geometry = computeSpatialArrowGeometry(bearing, elevation, w, h)
+                assertEquals(w / 2f, geometry.arrowX, 1e-3f)
+                assertEquals(h / 2f, geometry.arrowY, 1e-3f)
+                val length = kotlin.math.sqrt(
+                    geometry.directionX * geometry.directionX + geometry.directionY * geometry.directionY
+                )
+                assertEquals(1f, length, 1e-3f)
+            }
+        }
+    }
+
+    @Test
+    fun `方位箭头方向跟随视空间方位与仰角`() {
+        val center = computeSpatialArrowGeometry(0f, 0f, 1080f, 2340f)
+        // 正前方 + 平视：方向向量退化为向上（画面上方是 -y）
+        assertEquals(0f, center.directionX, 1e-3f)
+        assertEquals(-1f, center.directionY, 1e-3f)
+
+        val rightAndUp = computeSpatialArrowGeometry(90f, 20f, 1080f, 2340f)
+        assertTrue(rightAndUp.directionX > 0.5f)
+        assertTrue(rightAndUp.directionY < 0f)
+
+        val leftAndDown = computeSpatialArrowGeometry(-90f, -20f, 1080f, 2340f)
+        assertTrue(leftAndDown.directionX < -0.5f)
+        assertTrue(leftAndDown.directionY > 0f)
     }
 }
