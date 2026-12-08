@@ -1967,7 +1967,8 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
         spacePublishJob = viewModelScope.launch {
             while (isActive) {
                 publishSpacePose()
-                delay(420L)
+                // 服务端节流 100ms：本机 120ms 上报既能跟上走动，又不会刷爆 WebSocket
+                delay(120L)
             }
         }
     }

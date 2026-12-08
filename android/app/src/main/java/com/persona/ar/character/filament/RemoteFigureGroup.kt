@@ -100,7 +100,14 @@ class RemoteFigureGroup(
         var lastAction: ActionType = ActionType.IDLE,
         var lastStance: SkeletonStance = SkeletonStance.STANDING,
         var visible: Boolean = false,
-        var poseUpdates: Long = 0L
+        var poseUpdates: Long = 0L,
+        // 远端位姿平滑：网络帧率低于渲染帧率，直接用最新位姿会一跳一跳
+        var smoothX: Float = 0f,
+        var smoothY: Float = 0f,
+        var smoothZ: Float = 0f,
+        var smoothYaw: Float = 0f,
+        var hasSmoothPose: Boolean = false,
+        var lastSmoothNanos: Long = 0L
     )
 
     private val transformManager: TransformManager = engine.transformManager
@@ -295,12 +302,32 @@ class RemoteFigureGroup(
             val visible = worldAnchored && spec.inView
             runtime.visible = visible
             if (visible) visibleCount++
+            val dtNanos = if (runtime.lastSmoothNanos == 0L) 0L else nowNanos - runtime.lastSmoothNanos
+            runtime.lastSmoothNanos = nowNanos
+            val distanceToTarget = kotlin.math.hypot(
+                spec.worldX - runtime.smoothX,
+                spec.worldZ - runtime.smoothZ
+            )
+            val yawDelta = normalizeDegrees(spec.yawDegrees - runtime.smoothYaw)
+            if (shouldSnapRemotePose(runtime.hasSmoothPose, distanceToTarget, yawDelta)) {
+                runtime.smoothX = spec.worldX
+                runtime.smoothY = spec.worldY
+                runtime.smoothZ = spec.worldZ
+                runtime.smoothYaw = normalizeDegrees(spec.yawDegrees)
+                runtime.hasSmoothPose = true
+            } else {
+                val alpha = smoothingAlpha(dtNanos)
+                runtime.smoothX = lerpFloat(runtime.smoothX, spec.worldX, alpha)
+                runtime.smoothY = lerpFloat(runtime.smoothY, spec.worldY, alpha)
+                runtime.smoothZ = lerpFloat(runtime.smoothZ, spec.worldZ, alpha)
+                runtime.smoothYaw = lerpAngleDegrees(runtime.smoothYaw, spec.yawDegrees, alpha)
+            }
             FigureProjectionMath.buildModelMatrix(
                 out = runtime.modelMatrix,
-                footX = spec.worldX,
-                footY = spec.worldY,
-                footZ = spec.worldZ,
-                yawDegrees = spec.yawDegrees,
+                footX = runtime.smoothX,
+                footY = runtime.smoothY,
+                footZ = runtime.smoothZ,
+                yawDegrees = runtime.smoothYaw,
                 uniformScale = if (visible) scale else 0f,
                 pivotX = pivot[0],
                 pivotY = pivot[1],
