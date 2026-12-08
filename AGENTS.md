@@ -38,6 +38,7 @@
 - 名牌/地面环坐标：Filament 视图的屏幕 X 与 `SpatialMath3D.projectWorldToScreen` 符号相反（同一远端模型实测渲染 x≈0.24、投影/未镜像名牌 x≈0.76）；名牌与地面环必须用 `1 - footNormX` 对齐同场景 3D 模型，不要直接用 head/foot 投影摆名牌。
 - 远端性能预算：旧「每替身完整 GLB」约 175MB/替身 Graphics 显存；新「单 GLB + 2 实例 + 贴图覆盖」在 YAL-AL50 实测 2 个替身 `dumpsys meminfo` Graphics 602MB（旧 740MB）、`dumpsys gfxinfo` 50th 46ms（旧 40ms），显存降约 138MB，帧时间增加约 6ms。超过 2 个或需要更高画质时，应先做远端专用低模/无纹理 LOD，不能直接叠加完整 GLB；实例化复用解决了资产重复，但每实例材质覆盖与 256px 贴图仍有固定成本。
 - 互动：WebSocket `interact` 的 kind 白名单为 `wave` / `heart` / `greet` / `nod`，服务端转发给目标与发送者；客户端本地用 `ActionType.WAVE/BLUSH/BOW/NOD` 播放替身反馈。
+- 对战 v1（`server/internal/space/battle.go`）：房主发 `battle_start` 开战（房间至少 2 人），全员 100 血；`battle_action {action:"attack"|"guard", target_id}`，普通攻击基础伤害 14、冷却 900ms，格挡 2s 内伤害减半、冷却 5s；服务端裁定后广播 `battle` 帧（`kind=started|hit|down|ended|guard`，`hps` 全量血量），血量归零判负、仅剩 1 人存活时自动结束并在 `ended` 帧带 `winner_id`；`battle_end` 由房主提前结束；成员退出时自动裁定剩余存活者获胜。客户端 `SpaceSnapshot.battle` 为当前战斗状态（`active`/`hps`/`winner_id`）。
 - 测试：服务端 `go test ./...`（`internal/space/hub_test.go`、`internal/test/space_test.go`）；Android `SpaceMathTest`、`SpaceModelsTest`、`SpatialDirectionIndicatorTest`、`RemoteAvatarSpecTest` 随 `:app:testDebugUnitTest` 一起跑。
 
 ## 语音合成（TTS）
