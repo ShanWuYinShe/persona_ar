@@ -29,7 +29,9 @@ fun Character3DRenderer(
     calibrationMode: Boolean = false,
     calibrationPoints: List<Pair<Float, Float>> = emptyList(),
     onCalibrationTap: (Float, Float) -> Unit = { _, _ -> },
-    remoteFigures: List<RemoteFigureSpec> = emptyList()
+    remoteFigures: List<RemoteFigureSpec> = emptyList(),
+    showGuideHints: Boolean = true,
+    showDirectionHint: Boolean = true
 ) {
     ARCoreOverlay(
         trackingStatus = trackingStatus,
@@ -47,6 +49,8 @@ fun Character3DRenderer(
         calibrationPoints = calibrationPoints,
         onCalibrationTap = onCalibrationTap,
         remoteFigures = remoteFigures,
+        showGuideHints = showGuideHints,
+        showDirectionHint = showDirectionHint,
         modifier = modifier
     )
 }

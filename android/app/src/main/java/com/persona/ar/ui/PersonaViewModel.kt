@@ -140,6 +140,9 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
                 asrLanguage = snapshot.asrLanguage,
                 voiceMode = snapshot.resolvedVoiceMode(),
                 bubbleDisplayMode = snapshot.resolvedBubbleDisplayMode(),
+                showDirectionHint = snapshot.showDirectionHint,
+                showGuideHints = snapshot.showGuideHints,
+                showNearbyTags = snapshot.showNearbyTags,
                 activeModel = restoredActive,
                 installedModels = modelManager.installedModels.value,
                 storeModels = modelManager.storeModels.value,
@@ -171,6 +174,9 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
                 asrLanguage = state.asrLanguage,
                 voiceMode = state.voiceMode.name,
                 bubbleDisplayMode = state.bubbleDisplayMode.name,
+                showDirectionHint = state.showDirectionHint,
+                showGuideHints = state.showGuideHints,
+                showNearbyTags = state.showNearbyTags,
                 activeModelId = state.activeModel?.id ?: modelManager.activeModel.value.id,
                 installedModelIds = modelManager.installedModels.value.map { it.id },
                 bondLevel = state.bondLevel,
@@ -1259,6 +1265,24 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
 
     fun setBubbleDisplayMode(mode: BubbleDisplayMode) {
         _uiState.update { it.copy(bubbleDisplayMode = mode) }
+        persistCurrentSettings()
+    }
+
+    /** 出画方位提示开关：关闭后屏幕中央不再绘制方向箭头与信息胶囊。 */
+    fun setShowDirectionHint(enabled: Boolean) {
+        _uiState.update { it.copy(showDirectionHint = enabled) }
+        persistCurrentSettings()
+    }
+
+    /** 顶部 AR 状态引导胶囊开关（扫描/召唤/追踪丢失等提示）。 */
+    fun setShowGuideHints(enabled: Boolean) {
+        _uiState.update { it.copy(showGuideHints = enabled) }
+        persistCurrentSettings()
+    }
+
+    /** 附近替身名牌开关。 */
+    fun setShowNearbyTags(enabled: Boolean) {
+        _uiState.update { it.copy(showNearbyTags = enabled) }
         persistCurrentSettings()
     }
 

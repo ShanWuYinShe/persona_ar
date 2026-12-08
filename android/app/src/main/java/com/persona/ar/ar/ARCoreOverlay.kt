@@ -75,6 +75,10 @@ fun ARCoreOverlay(
     calibrationPoints: List<Pair<Float, Float>> = emptyList(),
     onCalibrationTap: (Float, Float) -> Unit = { _, _ -> },
     remoteFigures: List<RemoteFigureSpec> = emptyList(),
+    /** 是否显示顶部 AR 状态引导胶囊（扫描/召唤/纹理/追踪丢失） */
+    showGuideHints: Boolean = true,
+    /** 是否显示出画方位提示（屏幕中央的方向箭头与信息胶囊） */
+    showDirectionHint: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val infiniteTransition = rememberInfiniteTransition(label = "arPulse")
@@ -415,8 +419,8 @@ fun ARCoreOverlay(
             }
         }
 
-        // 3. 顶部 AR 状态胶囊引导
-        Column(
+        // 3. 顶部 AR 状态胶囊引导（可在设置中关闭）
+        if (showGuideHints) Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .padding(top = 110.dp),
@@ -467,7 +471,7 @@ fun ARCoreOverlay(
 
         // 4. 出画精确方位箭头：真实 3D 方位角 + 仰角 + 距离，沿屏幕安全椭圆指向模型实际方向
         SpatialDirectionIndicator(
-            visible = spatialAnchor.isAnchored && spatialAnchor.isWorldAnchored && !spatialAnchor.isInView,
+            visible = showDirectionHint && spatialAnchor.isAnchored && spatialAnchor.isWorldAnchored && !spatialAnchor.isInView,
             partnerName = partnerName,
             anchor = spatialAnchor,
             modifier = Modifier.fillMaxSize()

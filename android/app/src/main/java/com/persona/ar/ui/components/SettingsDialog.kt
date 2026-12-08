@@ -47,6 +47,9 @@ fun SettingsDialog(
     currentStance: SkeletonStance = SkeletonStance.STANDING,
     currentVoiceMode: VoiceMode,
     currentBubbleMode: BubbleDisplayMode,
+    currentShowDirectionHint: Boolean = true,
+    currentShowGuideHints: Boolean = true,
+    currentShowNearbyTags: Boolean = true,
     currentServerUrl: String,
     isServerReachable: Boolean = false,
     isServerProbing: Boolean = false,
@@ -64,6 +67,9 @@ fun SettingsDialog(
     onDismiss: () -> Unit,
     onSelectVoiceMode: (VoiceMode) -> Unit,
     onSelectBubbleMode: (BubbleDisplayMode) -> Unit,
+    onToggleDirectionHint: (Boolean) -> Unit = {},
+    onToggleGuideHints: (Boolean) -> Unit = {},
+    onToggleNearbyTags: (Boolean) -> Unit = {},
     onUpdateServerUrl: (String) -> Unit,
     onTestServerConnection: (serverUrl: String, llmProvider: String, llmBaseUrl: String, llmApiKey: String, llmModel: String) -> Unit = { _, _, _, _, _ -> },
     onUpdateLlmConfig: (provider: String, baseUrl: String, apiKey: String, model: String) -> Unit = { _, _, _, _ -> },
@@ -252,6 +258,39 @@ fun SettingsDialog(
                             BubbleDisplayMode.AUTO_FADE_OUT -> "• 5秒淡出: 播放结束5秒后自动隐去，视野干净不挡风景"
                             BubbleDisplayMode.HIDDEN -> "• 纯净模式: 零文字遮挡，完全凭借${partnerName}的神态动作与萌音交流"
                         },
+                        color = Color(0xFF6B587B),
+                        fontSize = 10.sp,
+                        lineHeight = 14.sp
+                    )
+                }
+
+                // 2.5 画面显示开关：方位提示 / 状态引导 / 附近名牌
+                SectionContainer(
+                    icon = Icons.Filled.Visibility,
+                    title = "画面显示与沉浸",
+                    sectionBg = sectionBg,
+                    borderColor = borderColor
+                ) {
+                    DisplayToggleRow(
+                        title = "出画方位提示",
+                        subtitle = "伙伴被移出视野时，在屏幕正中央显示方向箭头与距离；不会再贴边被挡",
+                        checked = currentShowDirectionHint,
+                        onCheckedChange = onToggleDirectionHint
+                    )
+                    DisplayToggleRow(
+                        title = "状态引导提示",
+                        subtitle = "扫描平面 / 轻触召唤 / 追踪丢失等顶部提示胶囊",
+                        checked = currentShowGuideHints,
+                        onCheckedChange = onToggleGuideHints
+                    )
+                    DisplayToggleRow(
+                        title = "附近替身名牌",
+                        subtitle = "同房间伙伴的名字、距离与互动入口",
+                        checked = currentShowNearbyTags,
+                        onCheckedChange = onToggleNearbyTags
+                    )
+                    Text(
+                        text = "• 主界面右侧「沉浸」可一键隐藏全部 HUD；沉浸状态下右上角保留「退出沉浸」按钮，也可双击实景快速切换。",
                         color = Color(0xFF6B587B),
                         fontSize = 10.sp,
                         lineHeight = 14.sp
@@ -846,6 +885,48 @@ private fun GameMiniChip(
             color = if (isSelected) Color.White else Color(0xFF483A5A),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+/** 显示开关行：左侧标题+说明，右侧 Material3 Switch。 */
+@Composable
+private fun DisplayToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                color = Color(0xFF281C38),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = subtitle,
+                color = Color(0xFF6B587B),
+                fontSize = 10.sp,
+                lineHeight = 13.sp
+            )
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = Color(0xFF7B61FF),
+                uncheckedThumbColor = Color.White,
+                uncheckedTrackColor = Color(0xFFB9AEC9)
+            )
         )
     }
 }
