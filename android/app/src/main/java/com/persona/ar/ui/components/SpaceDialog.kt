@@ -16,9 +16,11 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -36,9 +38,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.persona.ar.data.space.SpaceBattle
+import com.persona.ar.data.space.SpaceBattleKind
+import com.persona.ar.data.space.SpaceBattleMessage
+import com.persona.ar.data.space.SpaceBattleRules
 import com.persona.ar.data.space.SpaceInteractionKind
 import com.persona.ar.data.space.SpaceMath
 import com.persona.ar.data.space.SpaceParticipant
+import com.persona.ar.ui.SpaceNeighborUi
+import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -64,6 +72,13 @@ data class SpaceDialogState(
     val waitingForPeer: Boolean = false,
     val calibrationStep: Int = 0,
     val participants: List<SpaceParticipant> = emptyList(),
+    val selfId: String? = null,
+    /** 当前对战状态；null 表示本房间还没开过战 */
+    val battle: SpaceBattle? = null,
+    /** 最近一条对战下行帧，用于展示谁命中了谁 */
+    val battleLastEvent: SpaceBattleMessage? = null,
+    /** 默认攻击目标：距离自己最近且仍存活的可见邻居 */
+    val battleTarget: SpaceNeighborUi? = null,
     val lastInteractionText: String? = null,
     val errorText: String? = null,
     val isBusy: Boolean = false
@@ -83,6 +98,10 @@ fun SpaceDialog(
     onStartCalibration: () -> Unit,
     onCancelCalibration: () -> Unit,
     onInteract: (String, String) -> Unit,
+    onStartBattle: () -> Unit,
+    onBattleAttack: (String) -> Unit,
+    onBattleGuard: () -> Unit,
+    onEndBattle: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Dialog(onDismissRequest = onDismiss) {
@@ -113,6 +132,10 @@ fun SpaceDialog(
                         onStartCalibration = onStartCalibration,
                         onCancelCalibration = onCancelCalibration,
                         onInteract = onInteract,
+                        onStartBattle = onStartBattle,
+                        onBattleAttack = onBattleAttack,
+                        onBattleGuard = onBattleGuard,
+                        onEndBattle = onEndBattle,
                         onLeaveRoom = onLeaveRoom,
                         onDismiss = onDismiss
                     )
@@ -290,6 +313,10 @@ private fun SpaceRoomContent(
     onStartCalibration: () -> Unit,
     onCancelCalibration: () -> Unit,
     onInteract: (String, String) -> Unit,
+    onStartBattle: () -> Unit,
+    onBattleAttack: (String) -> Unit,
+    onBattleGuard: () -> Unit,
+    onEndBattle: () -> Unit,
     onLeaveRoom: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -302,6 +329,13 @@ private fun SpaceRoomContent(
         onCancelCalibration = onCancelCalibration
     )
     SpaceMembersSection(state = state, onInteract = onInteract)
+    SpaceBattleSection(
+        state = state,
+        onStartBattle = onStartBattle,
+        onBattleAttack = onBattleAttack,
+        onBattleGuard = onBattleGuard,
+        onEndBattle = onEndBattle
+    )
 
     SpaceStatusMessages(state)
 
@@ -704,6 +738,349 @@ private fun SpaceRoleBadge(isHost: Boolean) {
             color = if (isHost) Color.White else SpaceDeepPurple,
             fontSize = 8.sp,
             fontWeight = FontWeight.Black
+        )
+    }
+}
+
+/**
+ * 对战区块：未开战时房主可发起；进行中展示全员血条与攻击/格挡；结束后展示胜者与「再来一局」。
+ *
+ * 伤害与胜负以服务端 battle 帧的全量 hps 为准，本地只做展示与格挡按钮冷却。
+ */
+@Composable
+private fun SpaceBattleSection(
+    state: SpaceDialogState,
+    onStartBattle: () -> Unit,
+    onBattleAttack: (String) -> Unit,
+    onBattleGuard: () -> Unit,
+    onEndBattle: () -> Unit
+) {
+    val battle = state.battle
+    val active = battle?.active == true
+    val memberCount = state.participants.size
+
+    SpaceSection(title = "对战", icon = Icons.Filled.Favorite) {
+        if (!active) {
+            if (battle != null) {
+                SpaceBattleResult(state = state, battle = battle)
+            } else {
+                Text(
+                    text = "全员 ${SpaceBattleRules.MAX_HP} 血：攻击造成 ${SpaceBattleRules.ATTACK_DAMAGE} 点伤害，格挡 2 秒内伤害减半。",
+                    color = SpaceMuted,
+                    fontSize = 10.sp,
+                    lineHeight = 15.sp
+                )
+            }
+            if (state.isHost) {
+                if (memberCount < 2) {
+                    Text(
+                        text = "至少需要 2 名成员才能开始对战",
+                        color = Color(0xFFE65100),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Button(
+                    onClick = onStartBattle,
+                    enabled = !state.isBusy && memberCount >= 2,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 44.dp)
+                        .border(1.5.dp, SpaceDeepPurple.copy(alpha = 0.25f), RoundedCornerShape(12.dp)),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = SpacePink,
+                        disabledContainerColor = Color(0xFFE6E0EC)
+                    ),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.PlayArrow,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (battle == null) "开始对战" else "再来一局",
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Black
+                    )
+                }
+            } else {
+                Text(
+                    text = "等待房主发起对战",
+                    color = SpaceMuted,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            return@SpaceSection
+        }
+
+        Text(
+            text = "对战进行中 · 攻击 ${SpaceBattleRules.ATTACK_DAMAGE} 伤害 · 格挡 2 秒内伤害减半",
+            color = SpacePink,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold
+        )
+        for (participant in state.participants) {
+            SpaceBattleHpRow(
+                participant = participant,
+                hp = battle.hps[participant.id] ?: 0,
+                isSelf = participant.id == state.selfId
+            )
+        }
+        SpaceBattleEventLine(state)
+
+        val selfHp = state.selfId?.let { battle.hps[it] } ?: 0
+        if (selfHp > 0) {
+            val target = state.battleTarget
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Button(
+                    onClick = { target?.let { onBattleAttack(it.id) } },
+                    enabled = !state.isBusy && target != null,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 44.dp)
+                        .border(1.5.dp, SpaceDeepPurple.copy(alpha = 0.25f), RoundedCornerShape(12.dp)),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = SpacePink,
+                        disabledContainerColor = Color(0xFFE6E0EC)
+                    ),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text(
+                        text = if (target != null) "攻击 · ${target.displayName}" else "攻击",
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Black,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                SpaceBattleGuardButton(
+                    enabled = !state.isBusy,
+                    battleStartedAt = battle.startedAt,
+                    onGuard = onBattleGuard,
+                    modifier = Modifier.weight(0.7f)
+                )
+            }
+            Text(
+                text = if (target != null) {
+                    "攻击目标：最近的可见邻居 ${target.displayName}"
+                } else {
+                    "附近暂无可攻击的可见邻居，攻击不可用"
+                },
+                color = SpaceMuted,
+                fontSize = 9.5.sp
+            )
+        } else {
+            Text(
+                text = "你已倒下，等待本局结束",
+                color = Color(0xFFC62828),
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+
+        if (state.isHost) {
+            TextButton(
+                onClick = onEndBattle,
+                enabled = !state.isBusy,
+                modifier = Modifier.heightIn(min = 44.dp)
+            ) {
+                Text(
+                    text = "结束对战",
+                    color = SpacePink,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+}
+
+/** 单名成员的血条：名字 + HP/100 + 血量条（自己带「你」标记，倒下置灰） */
+@Composable
+private fun SpaceBattleHpRow(
+    participant: SpaceParticipant,
+    hp: Int,
+    isSelf: Boolean
+) {
+    val percent = SpaceBattleRules.hpPercent(hp)
+    val isDown = hp <= 0
+    val barColor = when {
+        isDown -> Color(0xFFBDBDBD)
+        percent <= 25 -> Color(0xFFE53935)
+        percent <= 50 -> Color(0xFFFB8C00)
+        else -> Color(0xFF43A047)
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color.White)
+            .border(1.2.dp, SpaceDeepPurple.copy(alpha = 0.18f), RoundedCornerShape(10.dp))
+            .padding(horizontal = 9.dp, vertical = 7.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = participant.displayName + (if (isSelf) "（你）" else ""),
+                color = if (isDown) SpaceMuted else SpaceDeepPurple,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Black,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = "$hp/${SpaceBattleRules.MAX_HP}",
+                color = if (isDown) SpaceMuted else barColor,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Black
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(8.dp)
+                .clip(CircleShape)
+                .background(Color(0xFFEDE7F3))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(percent / 100f)
+                    .fillMaxHeight()
+                    .clip(CircleShape)
+                    .background(barColor)
+            )
+        }
+    }
+}
+
+/** 上一局结果：显示胜者与本局终局血量 */
+@Composable
+private fun SpaceBattleResult(state: SpaceDialogState, battle: SpaceBattle) {
+    val winnerName = when {
+        battle.winnerId.isBlank() -> null
+        battle.winnerId == state.selfId -> "你"
+        else -> state.participants.firstOrNull { it.id == battle.winnerId }?.displayName ?: "未知成员"
+    }
+    Text(
+        text = if (winnerName == null) "本局对战已结束" else "本局胜者：$winnerName",
+        color = if (winnerName == "你") Color(0xFF2E7D32) else SpacePink,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Black
+    )
+    for (participant in state.participants) {
+        SpaceBattleHpRow(
+            participant = participant,
+            hp = battle.hps[participant.id] ?: 0,
+            isSelf = participant.id == state.selfId
+        )
+    }
+}
+
+/** 最近一条对战事件（谁命中了谁 / 谁倒下），给面板内的玩家即时反馈 */
+@Composable
+private fun SpaceBattleEventLine(state: SpaceDialogState) {
+    val event = state.battleLastEvent ?: return
+    val text = spaceBattleEventText(state, event) ?: return
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(SpaceCyan.copy(alpha = 0.18f))
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(6.dp)
+                .clip(CircleShape)
+                .background(SpaceCyan)
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = text,
+            color = SpaceDeepPurple,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
+
+private fun spaceBattleEventText(state: SpaceDialogState, event: SpaceBattleMessage): String? {
+    fun nameOf(id: String): String =
+        if (id == state.selfId) "你" else state.participants.firstOrNull { it.id == id }?.displayName ?: "附近的人"
+    val senderName = event.fromName.ifBlank { nameOf(event.fromId) }
+    return when (event.kind) {
+        SpaceBattleKind.STARTED -> "$senderName 发起对战"
+        SpaceBattleKind.GUARD ->
+            if (event.fromId == state.selfId) "你进入格挡" else "$senderName 进入格挡"
+        SpaceBattleKind.HIT -> "$senderName 命中 ${nameOf(event.targetId)}，-${event.damage}"
+        SpaceBattleKind.DOWN ->
+            if (event.targetId == state.selfId) "你已倒下" else "${nameOf(event.targetId)} 倒下了"
+        SpaceBattleKind.ENDED -> when {
+            event.winnerId.isBlank() -> "对战已结束"
+            else -> "对战结束，胜者：${nameOf(event.winnerId)}"
+        }
+        else -> null
+    }
+}
+
+/**
+ * 格挡按钮：本地按 5s 冷却置灰（与服务端一致）。
+ * 冷却状态按 battle.startedAt 重置，重开一局不会残留上一局的冷却。
+ */
+@Composable
+private fun SpaceBattleGuardButton(
+    enabled: Boolean,
+    battleStartedAt: Long,
+    onGuard: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var guardReadyAt by remember(battleStartedAt) { mutableStateOf(0L) }
+    var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(guardReadyAt) {
+        while (true) {
+            val now = System.currentTimeMillis()
+            nowMs = now
+            if (now >= guardReadyAt) break
+            delay(200L)
+        }
+    }
+    val remainingMs = SpaceBattleRules.cooldownRemainingMs(nowMs, guardReadyAt)
+    val coolingDown = remainingMs > 0L
+    val remainingSeconds = ((remainingMs + 999L) / 1000L).toInt()
+    Button(
+        onClick = {
+            nowMs = System.currentTimeMillis()
+            guardReadyAt = nowMs + SpaceBattleRules.GUARD_COOLDOWN_MS
+            onGuard()
+        },
+        enabled = enabled && !coolingDown,
+        modifier = modifier
+            .heightIn(min = 44.dp)
+            .border(1.5.dp, SpaceDeepPurple.copy(alpha = 0.25f), RoundedCornerShape(12.dp)),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = SpaceCyan,
+            disabledContainerColor = Color(0xFFE6E0EC)
+        ),
+        shape = RoundedCornerShape(12.dp)
+    ) {
+        Text(
+            text = if (coolingDown) "格挡 ${remainingSeconds}s" else "格挡",
+            color = if (enabled && !coolingDown) SpaceDeepPurple else Color(0xFF9E8EA8),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Black,
+            maxLines = 1
         )
     }
 }

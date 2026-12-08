@@ -1,6 +1,9 @@
 package com.persona.ar.ui
 
 import com.persona.ar.data.model.ActionType
+import com.persona.ar.data.space.SpaceBattle
+import com.persona.ar.data.space.SpaceBattleMessage
+import com.persona.ar.data.space.SpaceBattleRules
 import com.persona.ar.data.space.SpaceParticipant
 import com.persona.ar.data.space.SpaceTransform
 
@@ -51,7 +54,11 @@ data class SpaceUiState(
     val errorText: String? = null,
     val toastText: String? = null,
     /** 当前点开互动面板的成员 id；null 表示面板关闭 */
-    val interactionTargetId: String? = null
+    val interactionTargetId: String? = null,
+    /** 当前对战状态（快照或 battle 帧维护，血量以服务端全量 hps 为准） */
+    val battle: SpaceBattle? = null,
+    /** 最近一条对战下行帧，用于面板内展示「谁命中了谁」 */
+    val battleLastEvent: SpaceBattleMessage? = null
 ) {
     val isInRoom: Boolean get() = roomId != null
 
@@ -60,4 +67,22 @@ data class SpaceUiState(
     /** 可渲染/可交互的附近替身（已上报位姿的成员，按距离排序） */
     val visibleNeighbors: List<SpaceNeighborUi>
         get() = neighbors.filter { it.online && it.hasPose && it.id != selfId }.sortedBy { it.distanceMeters }
+
+    /** 对战是否进行中 */
+    val battleActive: Boolean get() = battle?.active == true
+
+    /** 自己的剩余血量；未开战或缺少数据时为 0 */
+    val selfBattleHp: Int get() = selfId?.let { battle?.hps?.get(it) } ?: 0
+
+    val battleSelfAlive: Boolean get() = battleActive && selfBattleHp > 0
+
+    /**
+     * 攻击目标：距离最近的可见邻居。
+     * 开战后跳过已经倒下的成员，避免把「攻击」键指向服务端会拒绝的目标。
+     */
+    val battleTarget: SpaceNeighborUi?
+        get() {
+            val hps = battle?.hps ?: return visibleNeighbors.firstOrNull()
+            return visibleNeighbors.firstOrNull { (hps[it.id] ?: SpaceBattleRules.MAX_HP) > 0 }
+        }
 }
