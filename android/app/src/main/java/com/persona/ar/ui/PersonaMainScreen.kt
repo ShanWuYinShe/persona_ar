@@ -115,6 +115,8 @@ fun PersonaMainScreen(
     val remoteFigures = remember(remoteAvatars, personaModels) {
         buildRemoteFigureSpecs(remoteAvatars, personaModels)
     }
+    // 名牌点击与 3D 本体点击复用同一入口：打开 SpaceInteractionSheet
+    val openSpaceInteraction: (String) -> Unit = { id -> viewModel.setSpaceInteractionTarget(id) }
 
     BoxWithConstraints(
         modifier = modifier
@@ -242,6 +244,8 @@ fun PersonaMainScreen(
                 onDragTo = { x, y -> viewModel.onDragTo(x, y) },
                 onDragEnd = { viewModel.onDragEnd() },
                 onTouchPart = { part, x, y -> viewModel.onTouchPart(part, x, y) },
+                // 直接点远端替身 3D 本体：与名牌点击走同一入口，弹出 SpaceInteractionSheet
+                onRemoteAvatarTap = openSpaceInteraction,
                 onFigureCaptureReady = { provider -> figureFrameProvider = provider },
                 calibrationMode = uiState.spaceState.calibrationStep in 1..2,
                 calibrationPoints = uiState.spaceState.calibrationScreens,
@@ -255,7 +259,7 @@ fun PersonaMainScreen(
             if (uiState.showNearbyTags && remoteAvatars.isNotEmpty()) {
                 RemoteAvatarTags(
                     avatars = remoteAvatars,
-                    onAvatarTap = { id -> viewModel.setSpaceInteractionTarget(id) },
+                    onAvatarTap = openSpaceInteraction,
                     modifier = Modifier.fillMaxSize()
                 )
             }

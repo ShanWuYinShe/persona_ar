@@ -16,6 +16,8 @@ import com.persona.ar.data.model.TouchPart
 fun Character3DRenderer(
     visualState: CharacterVisualState,
     onTouchPart: (TouchPart, Float, Float) -> Unit,
+    /** 直接点击远端替身 3D 本体时回调替身 id（复用名牌点击的互动面板入口） */
+    onRemoteAvatarTap: (String) -> Unit = {},
     modifier: Modifier = Modifier,
     trackingStatus: ARTrackingStatus = ARTrackingStatus.ANCHORED,
     spatialAnchor: ARSpatialAnchor = ARSpatialAnchor(isAnchored = true),
@@ -44,6 +46,7 @@ fun Character3DRenderer(
         onDragTo = onDragTo,
         onDragEnd = onDragEnd,
         onTouchPart = onTouchPart,
+        onRemoteAvatarTap = onRemoteAvatarTap,
         onFigureCaptureReady = onFigureCaptureReady,
         calibrationMode = calibrationMode,
         calibrationPoints = calibrationPoints,
