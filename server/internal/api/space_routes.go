@@ -163,6 +163,11 @@ type spaceIncomingInteraction struct {
 	Kind     string `json:"kind"`
 }
 
+type spaceIncomingBattleAction struct {
+	Action   string `json:"action"`
+	TargetID string `json:"target_id"`
+}
+
 func handleSpaceWebSocket(c *gin.Context) {
 	roomID := strings.TrimSpace(c.Query("room_id"))
 	participantID := strings.TrimSpace(c.Query("participant_id"))
@@ -267,6 +272,23 @@ func handleSpaceWebSocket(c *gin.Context) {
 				continue
 			}
 			if _, err := hub.Interact(roomID, participantID, interaction.TargetID, interaction.Kind); err != nil {
+				sub.Push(space.ErrorMessage{Type: "error", Detail: err.Error()})
+			}
+		case "battle_start":
+			if _, err := hub.StartBattle(roomID, participantID); err != nil {
+				sub.Push(space.ErrorMessage{Type: "error", Detail: err.Error()})
+			}
+		case "battle_action":
+			var action spaceIncomingBattleAction
+			if err := json.Unmarshal(raw, &action); err != nil {
+				sub.Push(space.ErrorMessage{Type: "error", Detail: "对战消息格式非法"})
+				continue
+			}
+			if _, err := hub.BattleAction(roomID, participantID, action.TargetID, action.Action); err != nil {
+				sub.Push(space.ErrorMessage{Type: "error", Detail: err.Error()})
+			}
+		case "battle_end":
+			if _, err := hub.EndBattle(roomID, participantID); err != nil {
 				sub.Push(space.ErrorMessage{Type: "error", Detail: err.Error()})
 			}
 		default:

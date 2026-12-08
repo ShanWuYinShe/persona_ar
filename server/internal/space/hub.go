@@ -123,6 +123,7 @@ type RoomSnapshot struct {
 	Calibrated   bool                  `json:"calibrated"`
 	Participants []ParticipantSnapshot `json:"participants"`
 	Self         *SelfSnapshot         `json:"self"`
+	Battle       *BattleState          `json:"battle,omitempty"`
 }
 
 // Session 创建/加入房间的响应体。
@@ -344,6 +345,7 @@ type room struct {
 	participants map[string]*participant
 	nextSeq      uint64
 	emptySince   time.Time
+	battle       *BattleState
 }
 
 type participant struct {
@@ -368,6 +370,13 @@ type participant struct {
 	lastPoseBroadcast time.Time
 	pendingPose       bool
 	poseTimer         *time.Timer
+
+	// 对战 v1：血量、存活、格挡与冷却时间戳（毫秒）
+	battleHP     int
+	battleAlive  bool
+	guardUntil   int64
+	nextAttackAt int64
+	nextGuardAt  int64
 }
 
 func (p *participant) calibrationReady() bool {
@@ -880,6 +889,7 @@ func (h *Hub) addParticipantLocked(r *room, p *participant) {
 func (h *Hub) removeParticipantLocked(r *room, p *participant) {
 	detachParticipant(p)
 	delete(r.participants, p.id)
+	h.battleOnParticipantRemovedLocked(r)
 	if len(r.participants) == 0 {
 		r.emptySince = h.now()
 	}
@@ -998,6 +1008,9 @@ func (h *Hub) snapshotLocked(r *room, selfID string) *RoomSnapshot {
 			selfView.Transform = &transform
 		}
 		snapshot.Self = selfView
+	}
+	if r.battle != nil {
+		snapshot.Battle = r.battle.clone()
 	}
 	return snapshot
 }
