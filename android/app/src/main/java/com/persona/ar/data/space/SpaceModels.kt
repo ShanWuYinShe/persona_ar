@@ -139,11 +139,15 @@ data class SpaceBattle(
     @SerializedName("started_at") val startedAt: Long = 0L,
     @SerializedName("ended_at") val endedAt: Long = 0L,
     @SerializedName("winner_id") val winnerId: String = "",
+    /** 练习模式：单人开战，没有真人对手，攻击一律打向训练木桩 */
+    val practice: Boolean = false,
+    /** 练习模式训练木桩剩余血量（0..100）；竞技模式为 0 */
+    @SerializedName("dummy_hp") val dummyHp: Int = 0,
     /** 全量血量：participantId → 剩余 HP（0..100） */
     val hps: Map<String, Int> = emptyMap()
 )
 
-/** WebSocket type=battle 下行帧（started / hit / down / ended / guard） */
+/** WebSocket type=battle 下行帧（started / hit / down / dummy_down / ended / guard） */
 data class SpaceBattleMessage(
     @SerializedName("room_id") val roomId: String = "",
     val kind: String = "",
@@ -152,6 +156,10 @@ data class SpaceBattleMessage(
     @SerializedName("target_id") val targetId: String = "",
     val action: String = "",
     val damage: Int = 0,
+    /** 练习模式帧标记；竞技模式下服务端省略该字段，默认 false */
+    val practice: Boolean = false,
+    /** 练习模式训练木桩剩余血量；竞技模式下服务端省略该字段，默认 0 */
+    @SerializedName("dummy_hp") val dummyHp: Int = 0,
     /** 服务端裁定后的全量血量，客户端不得自行扣血 */
     val hps: Map<String, Int> = emptyMap(),
     @SerializedName("winner_id") val winnerId: String = "",
@@ -171,10 +179,12 @@ object SpaceBattleKind {
     const val STARTED = "started"
     const val HIT = "hit"
     const val DOWN = "down"
+    /** 练习模式木桩被击倒并重置满血 */
+    const val DUMMY_DOWN = "dummy_down"
     const val ENDED = "ended"
     const val GUARD = "guard"
 
-    val ALL: List<String> = listOf(STARTED, HIT, DOWN, ENDED, GUARD)
+    val ALL: List<String> = listOf(STARTED, HIT, DOWN, DUMMY_DOWN, ENDED, GUARD)
 
     fun isSupported(kind: String): Boolean = kind in ALL
 }

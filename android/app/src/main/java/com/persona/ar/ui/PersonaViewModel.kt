@@ -2267,17 +2267,23 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
                 updateSpace { it.copy(errorText = "对战已经开始了") }
                 return
             }
-            space.participants.size < 2 -> {
-                updateSpace { it.copy(errorText = "至少需要 2 名成员才能开始对战") }
-                return
-            }
         }
         updateSpace { it.copy(errorText = null) }
+        val practice = space.participants.size < 2
         spaceWs.startBattle()
-        showSpaceToast("已发起对战，全员 ${SpaceBattleRules.MAX_HP} 血")
+        showSpaceToast(
+            if (practice) {
+                "已开始单人练习，攻击训练木桩"
+            } else {
+                "已发起对战，全员 ${SpaceBattleRules.MAX_HP} 血"
+            }
+        )
     }
 
-    /** 攻击指定成员；目标由界面传入「最近的可见邻居」，服务端再校验存活与冷却 */
+    /**
+     * 攻击：竞技模式打向界面传入的最近邻居，练习模式固定打训练木桩（忽略 targetId）。
+     * 冷却、伤害与目标合法性都由服务端裁定。
+     */
     fun battleAttack(targetId: String) {
         val space = _uiState.value.spaceState
         when {
@@ -2287,6 +2293,12 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
             }
             !space.battleSelfAlive -> {
                 updateSpace { it.copy(errorText = "你已经倒下，无法行动") }
+                return
+            }
+            space.battlePractice -> {
+                updateSpace { it.copy(errorText = null) }
+                spaceWs.battleAction(SpaceBattleAction.ATTACK, "", practice = true)
+                showSpaceToast("攻击训练木桩")
                 return
             }
             space.visibleNeighbors.none { it.id == targetId } -> {
@@ -2384,6 +2396,16 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
             SpaceBattleKind.ENDED -> false
             else -> previousBattle?.active ?: true
         }
+        val practice = if (message.kind == SpaceBattleKind.STARTED) {
+            message.practice
+        } else {
+            previousBattle?.practice ?: message.practice
+        }
+        val dummyHp = if (practice) {
+            message.dummyHp.takeIf { it > 0 } ?: previousBattle?.dummyHp ?: 0
+        } else {
+            0
+        }
         val battle = SpaceBattle(
             active = active,
             startedAt = if (message.kind == SpaceBattleKind.STARTED) {
@@ -2401,6 +2423,8 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
             } else {
                 previousBattle?.winnerId ?: ""
             },
+            practice = practice,
+            dummyHp = dummyHp,
             hps = message.hps.ifEmpty { previousBattle?.hps.orEmpty() }
         )
         updateSpace { state ->
@@ -2414,17 +2438,25 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
         val senderName = message.fromName.ifBlank { nameOf(message.fromId) }
         val toast = when (message.kind) {
             SpaceBattleKind.STARTED ->
-                "$senderName 发起对战，全员 ${SpaceBattleRules.MAX_HP} 血"
+                if (message.practice) {
+                    "$senderName 开始单人练习，攻击训练木桩"
+                } else {
+                    "$senderName 发起对战，全员 ${SpaceBattleRules.MAX_HP} 血"
+                }
             SpaceBattleKind.GUARD ->
                 if (message.fromId == selfId) "你进入格挡，2 秒内伤害减半" else "$senderName 进入格挡"
             SpaceBattleKind.HIT -> when {
+                message.practice && message.fromId == selfId -> "命中训练木桩，-${message.damage}"
+                message.practice -> "$senderName 命中训练木桩，-${message.damage}"
                 message.targetId == selfId -> "你被 $senderName 命中，-${message.damage}"
                 message.fromId == selfId -> "你命中了 ${nameOf(message.targetId)}，-${message.damage}"
                 else -> "$senderName 命中 ${nameOf(message.targetId)}，-${message.damage}"
             }
+            SpaceBattleKind.DUMMY_DOWN -> "木桩被击倒 · 已重置"
             SpaceBattleKind.DOWN ->
                 if (message.targetId == selfId) "你已倒下" else "${nameOf(message.targetId)} 倒下了"
             SpaceBattleKind.ENDED -> when {
+                message.practice -> "单人练习已结束"
                 message.winnerId.isBlank() -> "对战已结束"
                 message.winnerId == selfId -> "你赢得了对战！"
                 else -> "对战结束，胜者：${nameOf(message.winnerId)}"

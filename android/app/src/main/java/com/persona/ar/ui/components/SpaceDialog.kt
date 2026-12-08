@@ -743,9 +743,10 @@ private fun SpaceRoleBadge(isHost: Boolean) {
 }
 
 /**
- * 对战区块：未开战时房主可发起；进行中展示全员血条与攻击/格挡；结束后展示胜者与「再来一局」。
+ * 对战区块：未开战时房主可发起（单人自动进入练习模式）；进行中展示血条与攻击/格挡。
  *
- * 伤害与胜负以服务端 battle 帧的全量 hps 为准，本地只做展示与格挡按钮冷却。
+ * 竞技模式展示全员血条、攻击最近邻居；练习模式展示训练木桩血条和固定打木桩的攻击按钮。
+ * 伤害与胜负以服务端 battle 帧的全量 hps / dummy_hp 为准，本地只做展示与格挡按钮冷却。
  */
 @Composable
 private fun SpaceBattleSection(
@@ -756,33 +757,29 @@ private fun SpaceBattleSection(
     onEndBattle: () -> Unit
 ) {
     val battle = state.battle
-    val active = battle?.active == true
+    val activeBattle = battle?.takeIf { it.active }
     val memberCount = state.participants.size
 
     SpaceSection(title = "对战", icon = Icons.Filled.Favorite) {
-        if (!active) {
+        if (activeBattle == null) {
             if (battle != null) {
                 SpaceBattleResult(state = state, battle = battle)
             } else {
                 Text(
-                    text = "全员 ${SpaceBattleRules.MAX_HP} 血：攻击造成 ${SpaceBattleRules.ATTACK_DAMAGE} 点伤害，格挡 2 秒内伤害减半。",
+                    text = if (memberCount < 2) {
+                        "单人也能练习：攻击训练木桩造成 ${SpaceBattleRules.ATTACK_DAMAGE} 点伤害，木桩倒地后自动满血重置。"
+                    } else {
+                        "全员 ${SpaceBattleRules.MAX_HP} 血：攻击造成 ${SpaceBattleRules.ATTACK_DAMAGE} 点伤害，格挡 2 秒内伤害减半。"
+                    },
                     color = SpaceMuted,
                     fontSize = 10.sp,
                     lineHeight = 15.sp
                 )
             }
             if (state.isHost) {
-                if (memberCount < 2) {
-                    Text(
-                        text = "至少需要 2 名成员才能开始对战",
-                        color = Color(0xFFE65100),
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
                 Button(
                     onClick = onStartBattle,
-                    enabled = !state.isBusy && memberCount >= 2,
+                    enabled = !state.isBusy,
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 44.dp)
@@ -801,7 +798,7 @@ private fun SpaceBattleSection(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (battle == null) "开始对战" else "再来一局",
+                        text = spaceBattleStartLabel(memberCount = memberCount, battle = battle),
                         color = Color.White,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Black
@@ -809,11 +806,74 @@ private fun SpaceBattleSection(
                 }
             } else {
                 Text(
-                    text = "等待房主发起对战",
+                    text = "等待房主发起对战或练习",
                     color = SpaceMuted,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold
                 )
+            }
+            return@SpaceSection
+        }
+
+        if (activeBattle.practice) {
+            Text(
+                text = "训练模式（单人） · 攻击 ${SpaceBattleRules.ATTACK_DAMAGE} 伤害 · 木桩倒地后重置",
+                color = SpacePink,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold
+            )
+            SpaceDummyHpRow(hp = activeBattle.dummyHp)
+            SpaceBattleEventLine(state)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Button(
+                    onClick = { onBattleAttack("") },
+                    enabled = !state.isBusy,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 44.dp)
+                        .border(1.5.dp, SpaceDeepPurple.copy(alpha = 0.25f), RoundedCornerShape(12.dp)),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = SpacePink,
+                        disabledContainerColor = Color(0xFFE6E0EC)
+                    ),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text(
+                        text = "攻击木桩",
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Black
+                    )
+                }
+                SpaceBattleGuardButton(
+                    enabled = !state.isBusy,
+                    battleStartedAt = activeBattle.startedAt,
+                    onGuard = onBattleGuard,
+                    modifier = Modifier.weight(0.7f)
+                )
+            }
+            Text(
+                text = "没有真人对手：攻击固定打向木桩，格挡可用于练习动作",
+                color = SpaceMuted,
+                fontSize = 9.5.sp
+            )
+            if (state.isHost) {
+                TextButton(
+                    onClick = onEndBattle,
+                    enabled = !state.isBusy,
+                    modifier = Modifier.heightIn(min = 44.dp)
+                ) {
+                    Text(
+                        text = "结束练习",
+                        color = SpacePink,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
             return@SpaceSection
         }
@@ -827,13 +887,13 @@ private fun SpaceBattleSection(
         for (participant in state.participants) {
             SpaceBattleHpRow(
                 participant = participant,
-                hp = battle.hps[participant.id] ?: 0,
+                hp = activeBattle.hps[participant.id] ?: 0,
                 isSelf = participant.id == state.selfId
             )
         }
         SpaceBattleEventLine(state)
 
-        val selfHp = state.selfId?.let { battle.hps[it] } ?: 0
+        val selfHp = state.selfId?.let { activeBattle.hps[it] } ?: 0
         if (selfHp > 0) {
             val target = state.battleTarget
             Row(
@@ -865,7 +925,7 @@ private fun SpaceBattleSection(
                 }
                 SpaceBattleGuardButton(
                     enabled = !state.isBusy,
-                    battleStartedAt = battle.startedAt,
+                    battleStartedAt = activeBattle.startedAt,
                     onGuard = onBattleGuard,
                     modifier = Modifier.weight(0.7f)
                 )
@@ -905,6 +965,14 @@ private fun SpaceBattleSection(
     }
 }
 
+/** 开始按钮文案：单人房间固定为练习模式，2 人及以上才是竞技对战 */
+private fun spaceBattleStartLabel(memberCount: Int, battle: SpaceBattle?): String = when {
+    memberCount < 2 && battle == null -> "开始练习"
+    memberCount < 2 -> "再练一局"
+    battle == null -> "开始对战"
+    else -> "再来一局"
+}
+
 /** 单名成员的血条：名字 + HP/100 + 血量条（自己带「你」标记，倒下置灰） */
 @Composable
 private fun SpaceBattleHpRow(
@@ -912,6 +980,21 @@ private fun SpaceBattleHpRow(
     hp: Int,
     isSelf: Boolean
 ) {
+    SpaceHpBar(
+        label = participant.displayName + (if (isSelf) "（你）" else ""),
+        hp = hp
+    )
+}
+
+/** 练习模式的训练木桩血条：木桩被击倒后服务端会重置为满血 */
+@Composable
+private fun SpaceDummyHpRow(hp: Int) {
+    SpaceHpBar(label = "训练木桩", hp = hp)
+}
+
+/** 通用血条：名字 + HP/100 + 进度条，血量越低颜色越紧张 */
+@Composable
+private fun SpaceHpBar(label: String, hp: Int) {
     val percent = SpaceBattleRules.hpPercent(hp)
     val isDown = hp <= 0
     val barColor = when {
@@ -931,7 +1014,7 @@ private fun SpaceBattleHpRow(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = participant.displayName + (if (isSelf) "（你）" else ""),
+                text = label,
                 color = if (isDown) SpaceMuted else SpaceDeepPurple,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Black,
@@ -964,9 +1047,19 @@ private fun SpaceBattleHpRow(
     }
 }
 
-/** 上一局结果：显示胜者与本局终局血量 */
+/** 上一局结果：竞技展示胜者与终局血量，练习只展示「已结束」与木桩血量 */
 @Composable
 private fun SpaceBattleResult(state: SpaceDialogState, battle: SpaceBattle) {
+    if (battle.practice) {
+        Text(
+            text = "本次单人练习已结束",
+            color = SpacePink,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Black
+        )
+        SpaceDummyHpRow(hp = battle.dummyHp)
+        return
+    }
     val winnerName = when {
         battle.winnerId.isBlank() -> null
         battle.winnerId == state.selfId -> "你"
@@ -1021,13 +1114,21 @@ private fun spaceBattleEventText(state: SpaceDialogState, event: SpaceBattleMess
         if (id == state.selfId) "你" else state.participants.firstOrNull { it.id == id }?.displayName ?: "附近的人"
     val senderName = event.fromName.ifBlank { nameOf(event.fromId) }
     return when (event.kind) {
-        SpaceBattleKind.STARTED -> "$senderName 发起对战"
+        SpaceBattleKind.STARTED ->
+            if (event.practice) "$senderName 开始单人练习" else "$senderName 发起对战"
         SpaceBattleKind.GUARD ->
             if (event.fromId == state.selfId) "你进入格挡" else "$senderName 进入格挡"
-        SpaceBattleKind.HIT -> "$senderName 命中 ${nameOf(event.targetId)}，-${event.damage}"
+        SpaceBattleKind.HIT ->
+            if (event.practice) {
+                "$senderName 命中训练木桩，-${event.damage}"
+            } else {
+                "$senderName 命中 ${nameOf(event.targetId)}，-${event.damage}"
+            }
+        SpaceBattleKind.DUMMY_DOWN -> "木桩被击倒 · 已重置"
         SpaceBattleKind.DOWN ->
             if (event.targetId == state.selfId) "你已倒下" else "${nameOf(event.targetId)} 倒下了"
         SpaceBattleKind.ENDED -> when {
+            event.practice -> "单人练习已结束"
             event.winnerId.isBlank() -> "对战已结束"
             else -> "对战结束，胜者：${nameOf(event.winnerId)}"
         }

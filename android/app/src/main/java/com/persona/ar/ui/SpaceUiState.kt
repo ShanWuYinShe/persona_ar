@@ -71,6 +71,15 @@ data class SpaceUiState(
     /** 对战是否进行中 */
     val battleActive: Boolean get() = battle?.active == true
 
+    /** 当前（或最近一局）是否为单人练习模式：没有真人对手，攻击打训练木桩 */
+    val battlePractice: Boolean get() = battle?.practice == true
+
+    /** 训练木桩剩余血量；非练习模式恒为 0 */
+    val battleDummyHp: Int get() = if (battlePractice) battle?.dummyHp ?: 0 else 0
+
+    /** 训练木桩血量百分比（0..100） */
+    val battleDummyHpPercent: Int get() = SpaceBattleRules.hpPercent(battleDummyHp)
+
     /** 自己的剩余血量；未开战或缺少数据时为 0 */
     val selfBattleHp: Int get() = selfId?.let { battle?.hps?.get(it) } ?: 0
 
@@ -79,9 +88,11 @@ data class SpaceUiState(
     /**
      * 攻击目标：距离最近的可见邻居。
      * 开战后跳过已经倒下的成员，避免把「攻击」键指向服务端会拒绝的目标。
+     * 练习模式没有真人对手，攻击固定打向训练木桩，因此目标为 null。
      */
     val battleTarget: SpaceNeighborUi?
         get() {
+            if (battlePractice) return null
             val hps = battle?.hps ?: return visibleNeighbors.firstOrNull()
             return visibleNeighbors.firstOrNull { (hps[it.id] ?: SpaceBattleRules.MAX_HP) > 0 }
         }
