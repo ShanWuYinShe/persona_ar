@@ -135,6 +135,10 @@ fun ARCoreOverlay(
                     var isTransforming = false
                     var isDraggingModel = false
                     var hadMultiTouch = false
+                    // 一次手势只锁定一种变换意图：未判定前累积观察，判定后只把对应分量交给上层
+                    var transformIntent = TransformIntent.NONE
+                    var accumulatedZoom = 1f
+                    var accumulatedRotation = 0f
 
                     val w = size.width.toFloat().coerceAtLeast(1f)
                     val h = size.height.toFloat().coerceAtLeast(1f)
@@ -152,11 +156,36 @@ fun ARCoreOverlay(
                                 isTransforming = true
                                 val zoom = event.calculateZoom()
                                 val rot = event.calculateRotation()
-                                val hasZoom = kotlin.math.abs(zoom - 1f) > 0.004f
-                                val hasRot = kotlin.math.abs(rot) > 0.15f
-                                if (hasZoom || hasRot) {
-                                    latestOnTransform(zoom, rot)
-                                    event.changes.forEach { it.consume() }
+                                accumulatedZoom *= zoom
+                                accumulatedRotation += rot
+                                if (transformIntent == TransformIntent.NONE) {
+                                    transformIntent = resolveTransformIntent(accumulatedZoom, accumulatedRotation)
+                                    when (transformIntent) {
+                                        // 判定瞬间把已累积的位移一次性补上，避免前 10% 手势被吞掉
+                                        TransformIntent.SCALE -> {
+                                            latestOnTransform(accumulatedZoom, 0f)
+                                            accumulatedZoom = 1f
+                                            accumulatedRotation = 0f
+                                            event.changes.forEach { it.consume() }
+                                        }
+                                        TransformIntent.ROTATE -> {
+                                            latestOnTransform(1f, accumulatedRotation)
+                                            accumulatedZoom = 1f
+                                            accumulatedRotation = 0f
+                                            event.changes.forEach { it.consume() }
+                                        }
+                                        TransformIntent.NONE -> Unit
+                                    }
+                                } else if (transformIntent == TransformIntent.SCALE) {
+                                    if (kotlin.math.abs(zoom - 1f) > 0.001f) {
+                                        latestOnTransform(zoom, 0f)
+                                        event.changes.forEach { it.consume() }
+                                    }
+                                } else {
+                                    if (kotlin.math.abs(rot) > 0.01f) {
+                                        latestOnTransform(1f, rot)
+                                        event.changes.forEach { it.consume() }
+                                    }
                                 }
                             }
                         } else if (pressed.size == 1 && !isTransforming && !hadMultiTouch) {
