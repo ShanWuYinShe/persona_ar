@@ -1,343 +1,359 @@
 #!/usr/bin/env python3
-"""把外部生成的 GLB 手办归一化到 PersonaAR 渲染管线的约束，纯 Python 标准库实现。
+"""把 Blender 导出的手办 GLB 归一化成动作层可直接驱动的资产。
 
-管线约束（由既有 VRM 资产与 PoseSolver 的 `local = restR * authored` 组合方式决定）：
-  1. 模型朝向 -Z（正脸朝 -Z，马尾/后发在 +Z）；
-  2. 静置姿态为 T-pose（左右上臂沿 -X / +X 水平伸展），脚底在 y=0。
+动作层（FigureAnimator / PoseSolver）把每根骨骼的欧拉角当作**模型空间**旋转使用：
+`local = restR * R(angles)`。这要求资产满足三条硬约束（旧 VRoid 资产天然满足）：
 
-归一化做两件事，都只改节点静置旋转、不动蒙皮权重与 inverseBind：
-  A. 场景根节点左乘 180° 偏航（把 +Z 朝向翻到 -Z）；
-  B. 左右 UpperArm 各叠一个最短弧旋转，把 A-pose 上臂抬到水平 T-pose。
+1. 静置时每根骨骼的世界旋转是单位矩阵（欧拉角语义=模型空间轴）；
+2. 模型面朝 -Z、脚底 y=0；
+3. 手臂水平（T-pose），因为所有动作角度都按 T-pose 基准调过。
 
-为什么要改静置旋转而不是在 Kotlin 侧加偏移：动作层是 `local = restR * authored`，
-所有动作角度都按 T-pose 基准调过；把差异固化进资产后，动画代码与单测零改动。
+Blender 导出的骨骼默认「Y 轴沿骨」、模型面朝 +Z、手臂 A-pose，三条都不满足。
+本脚本只改**节点 TRS 与 inverseBindMatrices**，不动顶点/morph/normal：
 
-用法：
-  python3 android/tools/normalize_figure_glb.py <input.glb> <output.glb>
+    A. 手臂子树绕肩关节旋转，使上臂水平（A→T）；
+    B. 整体绕 Y 轴 180°（面朝 +Z → -Z），烘焙进位置而不放在根节点上
+       —— 根节点偏航会同时旋转骨骼坐标系，让动作层「垂臂 +rz」变成「举臂」；
+    C. 每根骨骼局部旋转写单位四元数，局部平移取「新世界位置 − 父新世界位置」；
+    D. 逐关节重算 IBM：IBM' = JW'⁻¹ · Y · A · JW · IBM。
+
+顶点不旋转的原因：蒙皮矩阵 = JW'·IBM' = Y·A·JW·IBM，顶点落点已被整体旋转，
+morph 增量同理由蒙皮矩阵旋转；这样网格数据零改动，只在骨骼上做等价变换。
 """
 
+import argparse
 import json
 import math
 import struct
 import sys
 
-
-# ---------------------------------------------------------------- quaternion
-
-def qmul(a, b):
-    ax, ay, az, aw = a
-    bx, by, bz, bw = b
-    return (
-        aw * bx + ax * bw + ay * bz - az * by,
-        aw * by - ax * bz + ay * bw + az * bx,
-        aw * bz + ax * by - ay * bx + az * bw,
-        aw * bw - ax * bx - ay * by - az * bz,
-    )
+MAGIC_GLTF = 0x46546C67
+CHUNK_JSON = 0x4E4F534A
+CHUNK_BIN = 0x004E4942
 
 
-def qconj(q):
-    return (-q[0], -q[1], -q[2], q[3])
+def load_glb(path):
+    data = open(path, 'rb').read()
+    magic, version, total = struct.unpack('<III', data[:12])
+    if magic != MAGIC_GLTF:
+        raise SystemExit('不是 GLB：%s' % path)
+    offset = 12
+    doc = None
+    bin_chunk = None
+    while offset + 8 <= len(data):
+        length, ctype = struct.unpack('<II', data[offset:offset + 8])
+        chunk = data[offset + 8:offset + 8 + length]
+        if ctype == CHUNK_JSON:
+            doc = json.loads(chunk.decode('utf-8'))
+        elif ctype == CHUNK_BIN:
+            bin_chunk = bytearray(chunk)
+        offset += 8 + length
+    if doc is None or bin_chunk is None:
+        raise SystemExit('GLB 缺少 JSON 或 BIN chunk')
+    return doc, bin_chunk
 
 
-def qnorm(q):
-    n = math.sqrt(sum(v * v for v in q)) or 1.0
-    return tuple(v / n for v in q)
+def write_glb(doc, bin_chunk, path):
+    js = json.dumps(doc, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+    js += b' ' * ((4 - len(js) % 4) % 4)
+    bn = bytes(bin_chunk)
+    bn += b'\x00' * ((4 - len(bn) % 4) % 4)
+    total = 12 + 8 + len(js) + 8 + len(bn)
+    with open(path, 'wb') as f:
+        f.write(struct.pack('<III', MAGIC_GLTF, 2, total))
+        f.write(struct.pack('<II', len(js), CHUNK_JSON))
+        f.write(js)
+        f.write(struct.pack('<II', len(bn), CHUNK_BIN))
+        f.write(bn)
+    return total
 
 
-def qaxis(axis, degrees):
-    x, y, z = axis
-    n = math.sqrt(x * x + y * y + z * z) or 1.0
-    half = math.radians(degrees) * 0.5
-    s = math.sin(half)
-    return (x / n * s, y / n * s, z / n * s, math.cos(half))
+# ---------- 4x4 矩阵（行主序 list-of-lists，与 glTF 列主序互转在节点读写处处理） ----------
 
-
-def qshortest_arc(frm, to):
-    fx, fy, fz = frm
-    tx, ty, tz = to
-    dot = fx * tx + fy * ty + fz * tz
-    if dot > 0.999999:
-        return (0.0, 0.0, 0.0, 1.0)
-    if dot < -0.999999:
-        axis = (-fy, fx, 0.0) if abs(fx) < 0.9 else (0.0, -fz, fy)
-        return qnorm(qaxis(axis, 180.0))
-    cx = fy * tz - fz * ty
-    cy = fz * tx - fx * tz
-    cz = fx * ty - fy * tx
-    return qnorm((cx, cy, cz, 1.0 + dot))
-
-
-def qmat3(q):
-    x, y, z, w = q
-    return [
-        [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
-        [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
-        [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
-    ]
-
-
-def mat3_q(m):
-    trace = m[0][0] + m[1][1] + m[2][2]
-    if trace > 0:
-        s = math.sqrt(trace + 1.0) * 2
-        q = ((m[2][1] - m[1][2]) / s, (m[0][2] - m[2][0]) / s, (m[1][0] - m[0][1]) / s, 0.25 * s)
-    elif m[0][0] > m[1][1] and m[0][0] > m[2][2]:
-        s = math.sqrt(1.0 + m[0][0] - m[1][1] - m[2][2]) * 2
-        q = (0.25 * s, (m[0][1] + m[1][0]) / s, (m[0][2] + m[2][0]) / s, (m[2][1] - m[1][2]) / s)
-    elif m[1][1] > m[2][2]:
-        s = math.sqrt(1.0 + m[1][1] - m[0][0] - m[2][2]) * 2
-        q = ((m[0][1] + m[1][0]) / s, 0.25 * s, (m[1][2] + m[2][1]) / s, (m[0][2] - m[2][0]) / s)
-    else:
-        s = math.sqrt(1.0 + m[2][2] - m[0][0] - m[1][1]) * 2
-        q = ((m[0][2] + m[2][0]) / s, (m[1][2] + m[2][1]) / s, 0.25 * s, (m[1][0] - m[0][1]) / s)
-    return qnorm(q)
-
-
-# ------------------------------------------------------------------ transformers
-
-def trs_matrix(node):
-    t = node.get('translation', [0.0, 0.0, 0.0])
-    q = tuple(node.get('rotation', [0.0, 0.0, 0.0, 1.0]))
-    s = node.get('scale', [1.0, 1.0, 1.0])
-    R = qmat3(q)
-
-    m = [[0.0] * 4 for _ in range(4)]
-    for i in range(3):
-        for j in range(3):
-            m[i][j] = R[i][j] * s[j]
-        m[i][3] = t[i]
-    m[3][3] = 1.0
-    return m
+def mat_identity():
+    return [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]
 
 
 def mat_mul(a, b):
     return [[sum(a[i][k] * b[k][j] for k in range(4)) for j in range(4)] for i in range(4)]
 
 
-def world_transforms(js):
-    nodes = js['nodes']
-    names = [n.get('name', '') for n in nodes]
-    world = {}
-    identity = [[1.0 if i == j else 0.0 for j in range(4)] for i in range(4)]
-
-    def walk(idx, parent):
-        m = mat_mul(parent, trs_matrix(nodes[idx]))
-        world.setdefault(names[idx], m)
-        for child in nodes[idx].get('children', []):
-            walk(child, m)
-
-    for root in js['scenes'][js.get('scene', 0)]['nodes']:
-        walk(root, identity)
-    return names, world
-
-
-def world_pos(world, name):
-    m = world[name]
-    return [m[0][3], m[1][3], m[2][3]]
+def mat_from_trs(t, q, s):
+    x, y, z, w = q
+    xx, yy, zz = x * x, y * y, z * z
+    xy, xz, yz = x * y, x * z, y * z
+    wx, wy, wz = w * x, w * y, w * z
+    m = mat_identity()
+    m[0][0] = 1 - 2 * (yy + zz); m[0][1] = 2 * (xy - wz); m[0][2] = 2 * (xz + wy)
+    m[1][0] = 2 * (xy + wz); m[1][1] = 1 - 2 * (xx + zz); m[1][2] = 2 * (yz - wx)
+    m[2][0] = 2 * (xz - wy); m[2][1] = 2 * (yz + wx); m[2][2] = 1 - 2 * (xx + yy)
+    for i in range(3):
+        for j in range(3):
+            m[i][j] *= s[j]
+        m[i][3] = t[i]
+    return m
 
 
-def normalized(v):
-    n = math.sqrt(sum(x * x for x in v)) or 1.0
-    return [x / n for x in v]
+def mat_axis_angle(axis, angle):
+    x, y, z = axis
+    n = math.sqrt(x * x + y * y + z * z) or 1.0
+    x, y, z = x / n, y / n, z / n
+    c, s = math.cos(angle), math.sin(angle)
+    t = 1.0 - c
+    m = mat_identity()
+    m[0][0] = t * x * x + c;     m[0][1] = t * x * y - s * z; m[0][2] = t * x * z + s * y
+    m[1][0] = t * x * y + s * z; m[1][1] = t * y * y + c;     m[1][2] = t * y * z - s * x
+    m[2][0] = t * x * z - s * y; m[2][1] = t * y * z + s * x; m[2][2] = t * z * z + c
+    return m
 
 
-def bone_dir(world, a, b):
-    pa, pb = world_pos(world, a), world_pos(world, b)
-    return normalized([pb[i] - pa[i] for i in range(3)])
+def mat_inverse(m):
+    a = [row[:] + [1.0 if i == j else 0.0 for j in range(4)] for i, row in enumerate(m)]
+    for col in range(4):
+        pivot = max(range(col, 4), key=lambda r: abs(a[r][col]))
+        if abs(a[pivot][col]) < 1e-12:
+            raise SystemExit('矩阵不可逆（节点带零缩放？）')
+        a[col], a[pivot] = a[pivot], a[col]
+        pv = a[col][col]
+        a[col] = [v / pv for v in a[col]]
+        for r in range(4):
+            if r != col and a[r][col] != 0.0:
+                f = a[r][col]
+                a[r] = [a[r][k] - f * a[col][k] for k in range(8)]
+    return [row[4:] for row in a]
 
 
-def rot_part(world, name):
-    """取世界矩阵的旋转部分并正交化（去掉缩放）。"""
-    m = world[name]
-    cols = [[m[0][j], m[1][j], m[2][j]] for j in range(3)]
-    x = normalized(cols[0])
-    dot = sum(x[i] * cols[1][i] for i in range(3))
-    y = normalized([cols[1][i] - dot * x[i] for i in range(3)])
-    z = [x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]]
-    return [[x[0], y[0], z[0]], [x[1], y[1], z[1]], [x[2], y[2], z[2]]]
+def mat_apply(m, p):
+    return [m[0][0] * p[0] + m[0][1] * p[1] + m[0][2] * p[2] + m[0][3],
+            m[1][0] * p[0] + m[1][1] * p[1] + m[1][2] * p[2] + m[1][3],
+            m[2][0] * p[0] + m[2][1] * p[1] + m[2][2] * p[2] + m[2][3]]
 
 
-def mesh_world_center(js, node_index, world):
-    """网格包围盒中心的世界坐标（几何在顶点数据里，节点通常不带平移）。"""
-    node = js['nodes'][node_index]
-    mn = [1e9, 1e9, 1e9]
-    mx = [-1e9, -1e9, -1e9]
-    for prim in js['meshes'][node['mesh']]['primitives']:
-        acc = js['accessors'][prim['attributes']['POSITION']]
-        for i in range(3):
-            mn[i] = min(mn[i], acc['min'][i])
-            mx[i] = max(mx[i], acc['max'][i])
-    local = [(mn[i] + mx[i]) * 0.5 for i in range(3)]
-    m = world[node.get('name', '')]
-    return [m[i][0] * local[0] + m[i][1] * local[1] + m[i][2] * local[2] + m[i][3] for i in range(3)]
+def node_local_matrix(node):
+    if 'matrix' in node:
+        m = node['matrix']
+        return [[m[0], m[4], m[8], m[12]], [m[1], m[5], m[9], m[13]],
+                [m[2], m[6], m[10], m[14]], [m[3], m[7], m[11], m[15]]]
+    return mat_from_trs(node.get('translation', [0.0, 0.0, 0.0]),
+                        node.get('rotation', [0.0, 0.0, 0.0, 1.0]),
+                        node.get('scale', [1.0, 1.0, 1.0]))
 
 
-# ------------------------------------------------------------------------ glb
-
-def parse_glb(data):
-    magic, version, length = struct.unpack('<III', data[:12])
-    if magic != 0x46546C67:
-        raise SystemExit('不是 GLB 文件')
-    if version != 2:
-        raise SystemExit('仅支持 glTF 2.0 二进制，收到版本 %d' % version)
-    if length != len(data):
-        raise SystemExit('GLB 头部长度 %d 与文件大小 %d 不一致' % (length, len(data)))
-    off = 12
-    js, bin_chunk = None, b''
-    while off < len(data):
-        chunk_len, chunk_type = struct.unpack('<II', data[off:off + 8])
-        chunk = data[off + 8:off + 8 + chunk_len]
-        if chunk_type == 0x4E4F534A:
-            js = json.loads(chunk.decode('utf-8'))
-        elif chunk_type == 0x004E4942:
-            bin_chunk = chunk
-        off += 8 + chunk_len
-    if js is None:
-        raise SystemExit('GLB 缺少 JSON chunk')
-    return js, bin_chunk
+def norm(v):
+    n = math.sqrt(sum(x * x for x in v))
+    return [x / n for x in v] if n > 1e-12 else [0.0, 0.0, 0.0]
 
 
-def build_glb(js, bin_chunk):
-    js_bytes = json.dumps(js, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
-    js_pad = (-len(js_bytes)) % 4
-    js_bytes += b' ' * js_pad
-    bin_pad = (-len(bin_chunk)) % 4
-    bin_bytes = bin_chunk + b'\x00' * bin_pad
-    total = 12 + 8 + len(js_bytes) + 8 + len(bin_bytes)
-    out = struct.pack('<III', 0x46546C67, 2, total)
-    out += struct.pack('<II', len(js_bytes), 0x4E4F534A) + js_bytes
-    out += struct.pack('<II', len(bin_bytes), 0x004E4942) + bin_bytes
-    return out
+def cross(a, b):
+    return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 
 
-# ----------------------------------------------------------------------- main
-
-ARM_TARGETS = {
-    'UpperArmL': (-1.0, 0.0, 0.0),
-    'UpperArmR': (1.0, 0.0, 0.0),
-}
+def dot(a, b):
+    return sum(x * y for x, y in zip(a, b))
 
 
-def find_node_index(js, candidates):
-    for i, node in enumerate(js['nodes']):
-        if node.get('name') in candidates:
+def find_node(nodes, name):
+    for i, n in enumerate(nodes):
+        if n.get('name') == name:
             return i
-    raise SystemExit('找不到节点：%s' % '/'.join(candidates))
+    raise SystemExit('缺少节点：%s' % name)
 
 
-def normalize(src_path, dst_path, arm_names, face_like, hair_like):
-    js, bin_chunk = parse_glb(open(src_path, 'rb').read())
-    orig_json = json.dumps(js, sort_keys=True)
+def main():
+    ap = argparse.ArgumentParser(description='归一化手办 GLB：T-pose / 面朝 -Z / 骨骼坐标系与模型轴对齐')
+    ap.add_argument('src')
+    ap.add_argument('dst')
+    args = ap.parse_args()
 
-    # ---- A. 根节点 180° 偏航：+Z 朝向翻到 -Z ----
-    roots = js['scenes'][js.get('scene', 0)]['nodes']
-    yaw = qaxis((0.0, 1.0, 0.0), 180.0)
-    rotations_before = {}
-    for idx in roots:
-        node = js['nodes'][idx]
-        q = tuple(node.get('rotation', [0.0, 0.0, 0.0, 1.0]))
-        rotations_before[idx] = q
-        node['rotation'] = list(qnorm(qmul(yaw, q)))
+    doc, bin_chunk = load_glb(args.src)
+    nodes = doc['nodes']
+    children = {i: list(n.get('children', [])) for i, n in enumerate(nodes)}
+    parent = {}
+    for i, kids in children.items():
+        for c in kids:
+            parent[c] = i
 
-    # ---- B. 上臂 A-pose -> T-pose ----
-    names, world = world_transforms(js)
+    roots = [i for i in range(len(nodes)) if i not in parent]
+
+    def world_matrices():
+        world = {}
+        stack = [(r, mat_identity()) for r in roots]
+        while stack:
+            i, pm = stack.pop()
+            w = mat_mul(pm, node_local_matrix(nodes[i]))
+            world[i] = w
+            for c in children.get(i, []):
+                stack.append((c, w))
+        return world
+
+    world = world_matrices()
+
+    def position(i):
+        m = world[i]
+        return [m[0][3], m[1][3], m[2][3]]
+
+    def subtree(root):
+        out, stack = [], [root]
+        while stack:
+            i = stack.pop()
+            out.append(i)
+            stack.extend(children.get(i, []))
+        return out
+
+    # ---- A. 手臂 A-pose → T-pose：绕肩关节把整条手臂子树旋到水平 ----
+    arm_delta = {}   # node -> 旋转矩阵（世界空间）
     arm_report = []
-    for side in ('L', 'R'):
-        upper_names, lower_names = arm_names[side]
-        upper = find_node_index(js, upper_names)
-        lower = find_node_index(js, lower_names)
-        upper_name = js['nodes'][upper]['name']
-        lower_name = js['nodes'][lower]['name']
-        current = bone_dir(world, upper_name, lower_name)
-        target = ARM_TARGETS['UpperArm' + side]
-        world_rot = rot_part(world, upper_name)
-        q_world = mat3_q(world_rot)
-        delta_world = qshortest_arc(current, target)
-        # Δ_local = W⁻¹ · Δ_world · W
-        delta_local = qnorm(qmul(qmul(qconj(q_world), delta_world), q_world))
-        rest = tuple(js['nodes'][upper].get('rotation', [0.0, 0.0, 0.0, 1.0]))
-        js['nodes'][upper]['rotation'] = list(qnorm(qmul(rest, delta_local)))
-        arm_report.append((side, upper_name, current, target))
+    # 注意：这里在「原始 +Z 朝向」空间里对齐，偏航后左臂自然指向 -X；
+    # 目标向量写成偏航后的 -X/+X 会得到镜像结果（偏航会把 X 取反）。
+    for side, up_name, low_name, target, target_after_yaw in (
+            ('L', 'LeftUpperArm', 'LeftLowerArm', [1.0, 0.0, 0.0], [-1.0, 0.0, 0.0]),
+            ('R', 'RightUpperArm', 'RightLowerArm', [-1.0, 0.0, 0.0], [1.0, 0.0, 0.0])):
+        up = find_node(nodes, up_name)
+        low = find_node(nodes, low_name)
+        pivot = position(up)
+        d = norm([position(low)[k] - pivot[k] for k in range(3)])
+        axis = cross(d, target)
+        angle = math.acos(max(-1.0, min(1.0, dot(d, target))))
+        delta = mat_axis_angle(axis, angle) if math.sqrt(dot(axis, axis)) > 1e-9 else mat_identity()
+        for i in subtree(up):
+            arm_delta[i] = (delta, pivot)
+        arm_report.append((side, d, target_after_yaw, math.degrees(angle)))
 
-    names, world = world_transforms(js)
+    # ---- B. 整体 180° 偏航（烘焙进位置，不放在根节点） ----
+    yaw = mat_axis_angle([0.0, 1.0, 0.0], math.pi)
 
-    # ---- 断言 ----
-    problems = []
-    for side in ('L', 'R'):
-        upper_names, lower_names = arm_names[side]
-        upper = find_node_index(js, upper_names)
-        lower = find_node_index(js, lower_names)
-        got = bone_dir(world, js['nodes'][upper]['name'], js['nodes'][lower]['name'])
-        want = ARM_TARGETS['UpperArm' + side]
-        err = max(abs(got[i] - want[i]) for i in range(3))
+    def new_world_position(i):
+        p = position(i)
+        if i in arm_delta:
+            delta, pivot = arm_delta[i]
+            rel = [p[k] - pivot[k] for k in range(3)]
+            p = [pivot[k] + delta[k][0] * rel[0] + delta[k][1] * rel[1] + delta[k][2] * rel[2]
+                 for k in range(3)]
+        return mat_apply(yaw, p)
+
+    skin = doc['skins'][0]
+    joints = skin.get('joints', [])
+    joint_set = set(joints)
+
+    # ---- C. 骨骼节点写单位旋转 + 由新世界位置推出的局部平移 ----
+    new_pos = {i: new_world_position(i) for i in range(len(nodes))}
+    touched = set()
+    for i in range(len(nodes)):
+        is_bone_like = ('mesh' not in nodes[i]) and (i in joint_set or i in children)
+        if not is_bone_like:
+            continue
+        if 'mesh' in nodes[i]:
+            continue
+        p = new_pos[i]
+        p_parent = new_pos[parent[i]] if i in parent else [0.0, 0.0, 0.0]
+        nodes[i].pop('matrix', None)
+        nodes[i]['translation'] = [p[k] - p_parent[k] for k in range(3)]
+        nodes[i]['rotation'] = [0.0, 0.0, 0.0, 1.0]
+        if 'scale' not in nodes[i]:
+            nodes[i]['scale'] = [1.0, 1.0, 1.0]
+        touched.add(i)
+
+    # 根节点（Armature）不再承担偏航
+    for r in roots:
+        nodes[r].pop('matrix', None)
+        nodes[r]['rotation'] = [0.0, 0.0, 0.0, 1.0]
+        nodes[r]['translation'] = [0.0, 0.0, 0.0]
+
+    # ---- D. 重算 inverseBindMatrices ----
+    ibm_accessor = skin.get('inverseBindMatrices')
+    if ibm_accessor is None:
+        raise SystemExit('skin 缺少 inverseBindMatrices')
+    acc = doc['accessors'][ibm_accessor]
+    bv = doc['bufferViews'][acc['bufferView']]
+    base = bv.get('byteOffset', 0) + acc.get('byteOffset', 0)
+    stride = bv.get('byteStride', 64)
+    if acc['componentType'] != 5126 or acc['type'] != 'MAT4':
+        raise SystemExit('inverseBindMatrices 必须是 float MAT4')
+
+    # 规范化后的世界矩阵：单位旋转 + 新位置（保留原缩放，全为 1 时等价）
+    new_world = {}
+    for i in range(len(nodes)):
+        s = nodes[i].get('scale', [1.0, 1.0, 1.0])
+        new_world[i] = mat_from_trs(new_pos[i], [0.0, 0.0, 0.0, 1.0], s)
+
+    for j, node_index in enumerate(joints):
+        off = base + j * stride
+        vals = struct.unpack_from('<16f', bin_chunk, off)
+        old_ibm = [[vals[0], vals[4], vals[8], vals[12]],
+                   [vals[1], vals[5], vals[9], vals[13]],
+                   [vals[2], vals[6], vals[10], vals[14]],
+                   [vals[3], vals[7], vals[11], vals[15]]]
+        if node_index in arm_delta:
+            delta, pivot = arm_delta[node_index]
+            # 绕 pivot 的世界旋转：T(pivot) · delta · T(-pivot)，必须左乘在世界矩阵之前
+            pivot_rot = mat_identity()
+            for r in range(3):
+                for c in range(3):
+                    pivot_rot[r][c] = delta[r][c]
+            for r in range(3):
+                pivot_rot[r][3] = pivot[r] - sum(delta[r][c] * pivot[c] for c in range(3))
+            transform = mat_mul(mat_mul(yaw, pivot_rot), world[node_index])
+        else:
+            transform = mat_mul(yaw, world[node_index])
+        new_ibm = mat_mul(mat_inverse(new_world[node_index]), mat_mul(transform, old_ibm))
+        out = [new_ibm[0][0], new_ibm[1][0], new_ibm[2][0], new_ibm[3][0],
+               new_ibm[0][1], new_ibm[1][1], new_ibm[2][1], new_ibm[3][1],
+               new_ibm[0][2], new_ibm[1][2], new_ibm[2][2], new_ibm[3][2],
+               new_ibm[0][3], new_ibm[1][3], new_ibm[2][3], new_ibm[3][3]]
+        struct.pack_into('<16f', bin_chunk, off, *out)
+
+    total = write_glb(doc, bin_chunk, args.dst)
+
+    # ---- 校验：骨骼世界旋转应严格为单位矩阵，手臂应水平 ----
+    doc2, _ = load_glb(args.dst)
+    nodes2 = doc2['nodes']
+    children2 = {i: list(n.get('children', [])) for i, n in enumerate(nodes2)}
+    parent2 = {c: i for i, kids in children2.items() for c in kids}
+    roots2 = [i for i in range(len(nodes2)) if i not in parent2]
+    world2 = {}
+    stack = [(r, mat_identity()) for r in roots2]
+    while stack:
+        i, pm = stack.pop()
+        w = mat_mul(pm, node_local_matrix(nodes2[i]))
+        world2[i] = w
+        for c in children2.get(i, []):
+            stack.append((c, w))
+    max_rot_err = 0.0
+    for i in joints:
+        m = world2[i]
+        for r in range(3):
+            for c in range(3):
+                expected = 1.0 if r == c else 0.0
+                max_rot_err = max(max_rot_err, abs(m[r][c] - expected))
+    if max_rot_err > 1e-3:
+        raise SystemExit('骨骼静置世界旋转未对齐单位矩阵，最大误差 %.4f' % max_rot_err)
+
+    def pos2(i):
+        m = world2[i]
+        return [m[0][3], m[1][3], m[2][3]]
+
+    print('写出 %s（%d 字节）' % (args.dst, total))
+    for side, d_old, target, angle in arm_report:
+        low = 'LeftLowerArm' if side == 'L' else 'RightLowerArm'
+        up = 'LeftUpperArm' if side == 'L' else 'RightUpperArm'
+        a = pos2(find_node(nodes2, up))
+        b = pos2(find_node(nodes2, low))
+        nd = norm([b[k] - a[k] for k in range(3)])
+        err = math.sqrt(sum((nd[k] - target[k]) ** 2 for k in range(3)))
+        print('  %s 上臂 %s -> [%.3f,%.3f,%.3f]（旋转 %.1f°，误差 %.4f）'
+              % (side, '[' + ','.join('%.3f' % v for v in d_old) + ']', nd[0], nd[1], nd[2], angle, err))
         if err > 0.02:
-            problems.append('%s 上臂方向偏差 %.3f（%s vs %s）' % (side, err, got, want))
+            raise SystemExit('%s 上臂未达到 T-pose，误差 %.4f' % (side, err))
 
-    face_pos = None
-    hair_pos = None
-    for i, node in enumerate(js['nodes']):
-        name = node.get('name', '')
-        if 'mesh' not in node:
-            continue
-        if face_pos is None and any(face_pos_k in name for face_pos_k in face_like):
-            face_pos = i
-        if hair_pos is None and any(k in name for k in hair_like):
-            hair_pos = i
-    if face_pos is not None and hair_pos is not None:
-        fz = mesh_world_center(js, face_pos, world)[2]
-        hz = mesh_world_center(js, hair_pos, world)[2]
-        if not fz < hz:
-            problems.append('朝向未翻转：Face z=%.3f 未小于 Hair z=%.3f' % (fz, hz))
-    else:
-        problems.append('未能同时定位 Face/Hair 网格节点，无法校验朝向')
-
-    min_y = 1e9
-    max_y = -1e9
-    for node in js['nodes']:
-        if 'mesh' not in node:
-            continue
-        for prim in js['meshes'][node['mesh']]['primitives']:
-            acc = js['accessors'][prim['attributes']['POSITION']]
-            min_y = min(min_y, acc['min'][1])
-            max_y = max(max_y, acc['max'][1])
-    height = max_y - min_y
-    if abs(min_y) > 0.01:
-        problems.append('脚底不在 y=0：min_y=%.4f' % min_y)
-
-    if problems:
-        for p in problems:
-            print('[FAIL] ' + p)
-        raise SystemExit(2)
-
-    # ---- 报告 ----
-    print('输入 : %s' % src_path)
-    print('输出 : %s' % dst_path)
-    print('高度 : %.4f m（脚底 min_y=%.4f）' % (height, min_y))
-    for side, name, before, target in arm_report:
-        print('%s 上臂 %-16s %s -> %s' % (side, name, [round(v, 3) for v in before], list(target)))
-    for i, node in enumerate(js['nodes']):
-        if 'mesh' in node and node.get('name') in ('Face', 'Hair_Back'):
-            print('%-10s 世界包围盒中心 z=%.4f' % (node['name'], mesh_world_center(js, i, world)[2]))
-
-    data = build_glb(js, bin_chunk)
-    with open(dst_path, 'wb') as f:
-        f.write(data)
-    print('写出 : %d 字节（原 %d）' % (len(data), len(open(src_path, 'rb').read())))
-    if json.dumps(js, sort_keys=True) == orig_json:
-        print('[WARN] JSON 未发生变化，输入可能已是归一化模型')
+    feet = [pos2(i) for i in joints]
+    min_y = min(p[1] for p in feet)
+    head = pos2(find_node(nodes2, 'Head'))
+    print('  骨骼世界旋转与单位矩阵最大误差 %.6f' % max_rot_err)
+    print('  最低骨骼 y=%.4f，头顶 y=%.4f' % (min_y, head[1]))
+    if abs(min_y) > 0.05:
+        raise SystemExit('脚底未落在 y=0（最低骨骼 y=%.4f）' % min_y)
 
 
 if __name__ == '__main__':
-    if len(sys.argv) != 3:
-        print(__doc__)
-        raise SystemExit(64)
-    normalize(
-        sys.argv[1],
-        sys.argv[2],
-        arm_names={
-            'L': (('LeftUpperArm', 'J_Bip_L_UpperArm'), ('LeftLowerArm', 'J_Bip_L_LowerArm')),
-            'R': (('RightUpperArm', 'J_Bip_R_UpperArm'), ('RightLowerArm', 'J_Bip_R_LowerArm')),
-        },
-        face_like=('Face',),
-        hair_like=('Hair_Back',),
-    )
+    main()

@@ -107,6 +107,77 @@ class FigureAssetPoseSmokeTest {
         }
     }
 
+    /**
+     * 姿态方向回归：旧资产所有骨骼静置世界旋转=单位矩阵，动作层欧拉角即模型空间轴；
+     * 换模型若坐标系约定不同（Blender 骨头 Y 轴沿骨、或在根节点加偏航），
+     * 「垂臂 +rz」会变成「举臂」——这类错误只靠包围盒发现不了，必须断言方向。
+     */
+    @Test
+    fun `idle lowers both arms below shoulders`() {
+        val rig = parseRig()
+        val animator = FigureAnimator(rig)
+        val solver = PoseSolver(rig)
+        animator.update(input())
+        solver.solve(animator.angles, animator.hipsOffsetX, animator.hipsOffsetY, animator.hipsOffsetZ)
+
+        fun y(bone: HumanoidBone): Float {
+            val out = FloatArray(3)
+            solver.worldPosition(rig.humanoid.getValue(bone), out)
+            return out[1]
+        }
+
+        assertTrue(
+            "待机应垂臂：左手 y=${y(HumanoidBone.HAND_L)} 肩 y=${y(HumanoidBone.SHOULDER_L)}（正负号反了会举臂）",
+            y(HumanoidBone.HAND_L) < y(HumanoidBone.SHOULDER_L) - 0.3f
+        )
+        assertTrue(
+            "待机应垂臂：右手 y=${y(HumanoidBone.HAND_R)} 肩 y=${y(HumanoidBone.SHOULDER_R)}",
+            y(HumanoidBone.HAND_R) < y(HumanoidBone.SHOULDER_R) - 0.3f
+        )
+    }
+
+    @Test
+    fun `wave raises right hand above head`() {
+        val rig = parseRig()
+        val animator = FigureAnimator(rig)
+        val solver = PoseSolver(rig)
+        animator.update(input(action = ActionType.WAVE, elapsed = 1.1f))
+        solver.solve(animator.angles, animator.hipsOffsetX, animator.hipsOffsetY, animator.hipsOffsetZ)
+        val hand = FloatArray(3)
+        solver.worldPosition(rig.humanoid.getValue(HumanoidBone.HAND_R), hand)
+        val head = FloatArray(3)
+        solver.worldPosition(rig.humanoid.getValue(HumanoidBone.HEAD), head)
+        assertTrue("挥手应把手举过头部：hand.y=${hand[1]} head.y=${head[1]}", hand[1] > head[1])
+    }
+
+    @Test
+    fun `sitting lowers hips and bends knees forward`() {
+        val rig = parseRig()
+        val animator = FigureAnimator(rig)
+        val solver = PoseSolver(rig)
+        // 坐姿系数按时间平滑（见 FigureAnimator 的 sitTarget 交叉淡化），单帧不会到位
+        repeat(90) { animator.update(input()) }
+        solver.solve(animator.angles, animator.hipsOffsetX, animator.hipsOffsetY, animator.hipsOffsetZ)
+        val hipsStanding = FloatArray(3)
+        solver.worldPosition(rig.humanoid.getValue(HumanoidBone.HIPS), hipsStanding)
+        val kneeStanding = FloatArray(3)
+        solver.worldPosition(rig.humanoid.getValue(HumanoidBone.LOWER_LEG_L), kneeStanding)
+        val kneeZStanding = kneeStanding[2]
+
+        repeat(90) { animator.update(input(stance = SkeletonStance.SITTING)) }
+        solver.solve(animator.angles, animator.hipsOffsetX, animator.hipsOffsetY, animator.hipsOffsetZ)
+        val hipsSitting = FloatArray(3)
+        solver.worldPosition(rig.humanoid.getValue(HumanoidBone.HIPS), hipsSitting)
+        val kneeSitting = FloatArray(3)
+        solver.worldPosition(rig.humanoid.getValue(HumanoidBone.LOWER_LEG_L), kneeSitting)
+
+        assertTrue("坐姿应降低骨盆：standing=${hipsStanding[1]} sitting=${hipsSitting[1]}",
+            hipsSitting[1] < hipsStanding[1] - 0.25f)
+        // 模型面朝 -Z：屈膝时膝盖应向 -Z 前伸
+        assertTrue("坐姿膝盖应向前（-Z）伸出：standing=$kneeZStanding sitting=${kneeSitting[2]}",
+            kneeSitting[2] < kneeZStanding - 0.1f)
+    }
+
     @Test
     fun `sitting stance keeps joints finite and near the body`() {
         val rig = parseRig()
