@@ -45,6 +45,9 @@ ENV/
 /server/data/
 server/**/data/
 
+# 外部生成的 3D 模型原始导出（入库的是归一化后的 assets/models/<persona>/figure.glb）
+/generated_models/
+
 # 生产部署：证书/私钥、运行时数据与本地环境变量一律不入库
 /deploy/cert/
 /deploy/data/

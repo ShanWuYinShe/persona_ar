@@ -92,6 +92,12 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    testOptions {
+        unitTests {
+            // JVM 单测直接解析真实 GLB 资产（骨骼/蒙皮契约回归）时，android.util.Log 等方法需返回默认值而非抛异常
+            isReturnDefaultValues = true
+        }
+    }
     // AGP 9 内置 Kotlin：Kotlin jvmTarget 默认跟随上方 compileOptions.targetCompatibility (17)，无需再设；
     // Compose 编译器由 org.jetbrains.kotlin.plugin.compose 提供，不再使用 kotlinCompilerExtensionVersion
     buildFeatures {
@@ -157,6 +163,8 @@ dependencies {
 
     // 测试
     testImplementation("junit:junit:4.13.2")
+    // JVM 单测需要真实 org.json 实现（mockable android.jar 里的 org.json 是空壳），用于解析真实 GLB 资产做契约回归
+    testImplementation("org.json:json:20240303")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.6.1")
     androidTestImplementation(composeBom)

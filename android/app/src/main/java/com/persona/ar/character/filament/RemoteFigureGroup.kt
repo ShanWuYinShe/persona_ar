@@ -50,18 +50,20 @@ class RemoteFigureGroup(
         private const val REMOTE_ACTION_POSE_INTERVAL_NANOS = 66_000_000L
         private const val LOOK_TEXTURE_MAX_SIZE = 256
         private val LOOK_IMAGES = listOf(
-            "F00_000_EyeIris_00",
-            "F00_000_Hair_00_03",
-            "F00_002_Body_00",
-            "F00_002_Onepiece_01",
-            "F00_002_Shoes_01"
+            // 远近视距下最影响辨识度的 5 张：眼、前发、衬衫、百褶裙、袜套
+            "hd_src_eye_512",
+            "hd_src_hair_front_2k",
+            "hd_src_shirt_front_1k",
+            "hd_tex_skirt_1k",
+            "hd_tex_legs_1k"
         )
         private val LOOK_MATERIALS = setOf(
-            "F00_000_HairBack_00_HAIR",
-            "F00_000_Hair_00_HAIR_01",
-            "F00_000_Hair_00_HAIR_02",
-            "F00_000_00_FaceBrow_00_FACE",
-            "F00_000_00_FaceEyelash_00_FACE"
+            // 无贴图、只靠 baseColorFactor 换色的部位
+            "Mat_Brow",
+            "Mat_Eyelash",
+            "Mat_Shoes",
+            "Mat_Shorts",
+            "Mat_Buckle"
         )
     }
 
@@ -369,18 +371,16 @@ class RemoteFigureGroup(
         val a = asset ?: return
         val instanceEntities = runtime.instance.getEntities()
         for (mesh in instanceRig.meshNodes) {
-            var baseEntity = a.getFirstEntityByName(mesh.name)
-            if (baseEntity == 0) {
-                baseEntity = a.getEntitiesByPrefix(mesh.name).toList().firstOrNull { it != 0 } ?: 0
+            // 多 primitive 网格需要逐个图元绑定，按默认实例的实体索引映射到本实例实体
+            for (baseEntity in FigureAssetEntities.resolveAll(a, mesh.name)) {
+                val index = baseEntityIndex[baseEntity] ?: continue
+                val entity = instanceEntities.getOrNull(index) ?: continue
+                val rci = renderableManager.getInstance(entity)
+                if (rci == 0) continue
+                if (!runtime.boundMeshes.add(entity)) continue
+                val joints = instanceRig.skins[mesh.skinIndex].joints.size
+                runtime.skinned.add(SkinnedRenderable(rci, mesh, FloatArray(joints * 16)))
             }
-            if (baseEntity == 0) continue
-            val index = baseEntityIndex[baseEntity] ?: continue
-            val entity = instanceEntities.getOrNull(index) ?: continue
-            val rci = renderableManager.getInstance(entity)
-            if (rci == 0) continue
-            if (!runtime.boundMeshes.add(entity)) continue
-            val joints = instanceRig.skins[mesh.skinIndex].joints.size
-            runtime.skinned.add(SkinnedRenderable(rci, mesh, FloatArray(joints * 16)))
         }
         runtime.rigBindComplete = runtime.skinned.isNotEmpty()
         if (!runtime.rigBindComplete) {

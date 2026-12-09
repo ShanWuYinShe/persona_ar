@@ -398,17 +398,15 @@ class FigureScene(
     ): Boolean {
         val rcm = engine.renderableManager
         for (mesh in r.meshNodes) {
-            var entity = a.getFirstEntityByName(mesh.name)
-            if (entity == 0) {
-                entity = a.getEntitiesByPrefix(mesh.name).toList().firstOrNull { it != 0 } ?: 0
+            // 一个 mesh 的每个 primitive 都是独立 renderable，必须逐个绑定骨骼
+            for (entity in FigureAssetEntities.resolveAll(a, mesh.name)) {
+                if (entity in boundMeshes) continue
+                val rci = rcm.getInstance(entity)
+                if (rci == 0) continue
+                boundMeshes.add(entity)
+                val joints = r.skins[mesh.skinIndex].joints.size
+                skinned.add(SkinnedRenderable(rci, mesh, FloatArray(joints * 16)))
             }
-            if (entity == 0) continue
-            if (entity in boundMeshes) continue
-            val rci = rcm.getInstance(entity)
-            if (rci == 0) continue
-            boundMeshes.add(entity)
-            val joints = r.skins[mesh.skinIndex].joints.size
-            skinned.add(SkinnedRenderable(rci, mesh, FloatArray(joints * 16)))
         }
         if (faces != null && boundFaces != null) {
             for (entity in a.getRenderableEntities()) {
