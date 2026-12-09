@@ -117,18 +117,14 @@ fun SettingsDialog(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
+                .fillMaxHeight(0.92f)
                 .clip(RoundedCornerShape(24.dp))
                 .background(surfaceCream)
                 .border(2.dp, borderColor, RoundedCornerShape(24.dp))
                 .padding(20.dp)
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                // 顶部标题栏 + 矢量关闭按钮
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // 固定头部（不随内容滚动）：标题与关闭按钮始终可见
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -179,6 +175,17 @@ fun SettingsDialog(
                         }
                     }
                 }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // 内容区：可滚动，头部保持固定，滚到任何位置都能点到关闭
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
 
                 // 1. 语音对讲方式设置
                 SectionContainer(
@@ -769,6 +776,7 @@ fun SettingsDialog(
                     }
                 }
             }
+            }
         }
     }
 }
@@ -855,7 +863,7 @@ private fun GameOptionChip(
 }
 
 @Composable
-private fun GameMiniChip(
+internal fun GameMiniChip(
     title: String,
     isSelected: Boolean,
     activeColor: Color,
