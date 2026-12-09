@@ -21,6 +21,7 @@ import com.persona.ar.character.animation.AnimationInput
 import com.persona.ar.character.animation.FigureAnimator
 import com.persona.ar.character.animation.GltfRig
 import com.persona.ar.character.animation.PoseSolver
+import com.persona.ar.character.loader.FigureStyledAssetNames
 import com.persona.ar.character.loader.PersonaGlbStyler
 import com.persona.ar.character.loader.PersonaPaletteMath
 import com.persona.ar.character.skeleton.SkeletonStance
@@ -49,22 +50,9 @@ class RemoteFigureGroup(
         private const val REMOTE_IDLE_POSE_INTERVAL_NANOS = 100_000_000L
         private const val REMOTE_ACTION_POSE_INTERVAL_NANOS = 66_000_000L
         private const val LOOK_TEXTURE_MAX_SIZE = 256
-        private val LOOK_IMAGES = listOf(
-            // 远近视距下最影响辨识度的 5 张：眼、前发、衬衫、百褶裙、袜套
-            "hd_src_eye_512",
-            "hd_src_hair_front_2k",
-            "hd_src_shirt_front_1k",
-            "hd_tex_skirt_1k",
-            "hd_tex_legs_1k"
-        )
-        private val LOOK_MATERIALS = setOf(
-            // 无贴图、只靠 baseColorFactor 换色的部位
-            "Mat_Brow",
-            "Mat_Eyelash",
-            "Mat_Shoes",
-            "Mat_Shorts",
-            "Mat_Buckle"
-        )
+        // 与 PersonaGlbStyler 共用同一份命名契约（换模型时由单测逐名核对）
+        private val LOOK_IMAGES = FigureStyledAssetNames.REMOTE_LOOK_IMAGES
+        private val LOOK_MATERIALS = FigureStyledAssetNames.REMOTE_LOOK_MATERIALS.toSet()
     }
 
     /** 一个 persona 的覆盖贴图 + 发色/眉睫因子；Bitmap 在 [getLookRuntime] 创建纹理后回收。 */

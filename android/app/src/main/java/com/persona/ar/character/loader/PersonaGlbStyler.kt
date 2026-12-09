@@ -14,8 +14,8 @@ import java.io.File
  * - `luna` / `airi` / `cyber_k` 等伙伴动态覆写发色、眉睫、眼瞳、服装与鞋履 PBR 材质和内嵌纹理，
  *   并按版本与色板哈希持久化至 `cacheDir`，二次加载零重复解码。
  *
- * 资产命名约定跟随当前 figure.glb（Blender 导出的高精度模型）：贴图 `hd_src_*` / `hd_tex_*`，
- * 材质 `Mat_*`。有贴图的部位一律重着色贴图，无贴图的部位才改 `baseColorFactor`，避免叠乘二次染色。
+ * 有贴图的部位一律重着色贴图，无贴图的部位才改 `baseColorFactor`，避免叠乘二次染色；
+ * 引用的材质/贴图名集中在 [FigureStyledAssetNames]，换模型时由单测逐名核对。
  */
 object PersonaGlbStyler {
     private const val TAG = "PersonaGlbStyler"
@@ -75,93 +75,108 @@ object PersonaGlbStyler {
 
         // 无贴图的部位直接改 baseColorFactor（眉、睫、鞋、安全裤、金属扣）
         val matOverrides = mapOf(
-            "Mat_Brow" to PersonaPaletteMath.toLinearBaseColorFactor(
+            FigureStyledAssetNames.BROW to PersonaPaletteMath.toLinearBaseColorFactor(
                 PersonaPaletteMath.scaleHex(hairHex, 0.65f),
                 1.0f
             ),
-            "Mat_Eyelash" to PersonaPaletteMath.toLinearBaseColorFactor(
+            FigureStyledAssetNames.EYELASH to PersonaPaletteMath.toLinearBaseColorFactor(
                 PersonaPaletteMath.scaleHex(hairHex, 0.40f),
                 1.0f
             ),
-            "Mat_Shoes" to PersonaPaletteMath.toLinearBaseColorFactor(
+            FigureStyledAssetNames.SHOES to PersonaPaletteMath.toLinearBaseColorFactor(
                 PersonaPaletteMath.scaleHex(outfitHex, 0.85f),
                 1.0f
             ),
-            "Mat_Shorts" to PersonaPaletteMath.toLinearBaseColorFactor(
+            FigureStyledAssetNames.SHORTS to PersonaPaletteMath.toLinearBaseColorFactor(
                 PersonaPaletteMath.scaleHex(outfitHex, 0.75f),
                 1.0f
             ),
-            "Mat_Buckle" to PersonaPaletteMath.toLinearBaseColorFactor(accentHex, 1.0f)
+            FigureStyledAssetNames.BUCKLE to PersonaPaletteMath.toLinearBaseColorFactor(accentHex, 1.0f)
         )
 
         val imgOverrides = LinkedHashMap<String, ByteArray>()
 
+        fun recolor(
+            name: String,
+            primaryHex: String,
+            accent: String?,
+            preserveNeutralHighlights: Boolean,
+            neutralSaturationMax: Float = 0.14f,
+            neutralLuminanceMin: Float = 0.78f,
+            minPrimaryBoost: Float = 0.22f,
+            coolTonesOnly: Boolean = false
+        ) {
+            recolorPngAsset(
+                pngBytes = sourceImages[name],
+                primaryHex = primaryHex,
+                accentHex = accent,
+                preserveNeutralHighlights = preserveNeutralHighlights,
+                neutralSaturationMax = neutralSaturationMax,
+                neutralLuminanceMin = neutralLuminanceMin,
+                minPrimaryBoost = minPrimaryBoost,
+                coolTonesOnly = coolTonesOnly
+            )?.let { imgOverrides[name] = it }
+        }
+
         // 眼睛：只换虹膜色相，保留中性高光
-        recolorPngAsset(
-            sourceImages["hd_src_eye_512"],
-            primaryHex = eyeHex,
-            accentHex = null,
+        recolor(
+            FigureStyledAssetNames.EYE, eyeHex, null,
             preserveNeutralHighlights = true,
             neutralSaturationMax = 0.16f,
             neutralLuminanceMin = 0.84f,
             minPrimaryBoost = 0.16f
-        )?.let { imgOverrides["hd_src_eye_512"] = it }
+        )
 
         // 头发：后发 / 前发 / 顶发三张主贴图统一换色
-        for (name in listOf("hd_src_hair_back_2k", "hd_src_hair_front_2k", "hd_src_hair_top_1k")) {
-            recolorPngAsset(
-                sourceImages[name],
-                primaryHex = hairHex,
-                accentHex = null,
-                preserveNeutralHighlights = false,
-                minPrimaryBoost = 0.20f
-            )?.let { imgOverrides[name] = it }
+        for (name in listOf(
+            FigureStyledAssetNames.HAIR_BACK,
+            FigureStyledAssetNames.HAIR_FRONT,
+            FigureStyledAssetNames.HAIR_TOP
+        )) {
+            recolor(name, hairHex, null, preserveNeutralHighlights = false, minPrimaryBoost = 0.20f)
         }
-
         // 发丝内层阴影：同色相的更深一档，避免换色后内层仍是原发色
-        recolorPngAsset(
-            sourceImages["hd_tex_hair_inner"],
-            primaryHex = PersonaPaletteMath.scaleHex(hairHex, 0.72f),
-            accentHex = null,
+        recolor(
+            FigureStyledAssetNames.HAIR_INNER,
+            PersonaPaletteMath.scaleHex(hairHex, 0.72f),
+            null,
             preserveNeutralHighlights = false,
             minPrimaryBoost = 0.20f
-        )?.let { imgOverrides["hd_tex_hair_inner"] = it }
+        )
 
         // 服装：衬衫 / 水手领 / 百褶裙（保留白衬衫的白色褶皱与中性亮部，条纹滚边走强调色）
-        for (name in listOf("hd_src_shirt_front_1k", "hd_tex_collar_2k", "hd_tex_skirt_1k")) {
-            recolorPngAsset(
-                sourceImages[name],
-                primaryHex = outfitHex,
-                accentHex = accentHex,
+        for (name in listOf(
+            FigureStyledAssetNames.SHIRT,
+            FigureStyledAssetNames.COLLAR,
+            FigureStyledAssetNames.SKIRT
+        )) {
+            recolor(
+                name, outfitHex, accentHex,
                 preserveNeutralHighlights = true,
                 neutralSaturationMax = 0.15f,
                 neutralLuminanceMin = 0.78f,
                 minPrimaryBoost = 0.24f
-            )?.let { imgOverrides[name] = it }
+            )
         }
 
         // 袜套只重着色冷色调区域，完整保留大腿肤色
-        recolorPngAsset(
-            sourceImages["hd_tex_legs_1k"],
-            primaryHex = outfitHex,
-            accentHex = accentHex,
+        recolor(
+            FigureStyledAssetNames.LEGS, outfitHex, accentHex,
             preserveNeutralHighlights = true,
             neutralSaturationMax = 0.15f,
             neutralLuminanceMin = 0.78f,
             minPrimaryBoost = 0.24f,
             coolTonesOnly = true
-        )?.let { imgOverrides["hd_tex_legs_1k"] = it }
+        )
 
         // 领结：强调色
-        recolorPngAsset(
-            sourceImages["hd_src_ribbon_1k"],
-            primaryHex = accentHex,
-            accentHex = null,
+        recolor(
+            FigureStyledAssetNames.RIBBON, accentHex, null,
             preserveNeutralHighlights = true,
             neutralSaturationMax = 0.16f,
             neutralLuminanceMin = 0.82f,
             minPrimaryBoost = 0.22f
-        )?.let { imgOverrides["hd_src_ribbon_1k"] = it }
+        )
 
         return PersonaPaletteMath.patchGlb(baseBytes, matOverrides, imgOverrides)
     }
