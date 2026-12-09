@@ -7,19 +7,72 @@ import kotlin.math.min
 /**
  * VRM 表情（morph target）驱动器。
  *
- * 源模型是 VRoid 导出，Face 网格带 41 个 blend shape：ALL_/BRW_/EYE_/MTH_ 四层组合出
- * Joy / Fun / Angry / Sorrow / Surprised 等表情，另有 MTH_A/I/U/E/O 元音口型与 EYE_Close 眨眼。
- * 升级：支持表情预设权重的时间平滑过渡（不再一帧硬切表情），保持眨眼与说话口型的瞬态灵动感。
+ * 动作/表情预设集中定义在 [PRESET_DEFS]（morph 名 → 权重），由 `FigureAssetMorphTest` 用真实 GLB
+ * 断言这些名称全部存在于 `Face` 网格的 `extras.targetNames`。
+ * 缺失的 morph 只会被 `?: continue` 静默跳过（表情少一层但不会崩），所以必须靠资产契约测试守住。
  */
 class FaceRig(morphTargetNames: Array<String>) {
 
-    private companion object {
+    internal companion object {
         val MOUTH_KEYS = listOf(
             "MTH_A", "MTH_I", "MTH_U", "MTH_E", "MTH_O",
             "MTH_Neutral", "MTH_Joy", "MTH_Fun", "MTH_Angry", "MTH_Sorrow", "MTH_Surprised",
             "MTH_Up", "MTH_Down"
         )
+
         const val EXPR_SMOOTH_RATE = 11.5f
+
+        /** 表情预设 → (morph 名 → 权重)；名称必须与当前资产的 `extras.targetNames` 一致。 */
+        internal val PRESET_DEFS: Map<String, Map<String, Float>> = linkedMapOf(
+            "JOY" to mapOf(
+                "BRW_Joy" to 0.75f, "EYE_Joy" to 0.90f, "MTH_Joy" to 0.72f, "HA_Fung1" to 0.60f
+            ),
+            "SMILE" to mapOf(
+                "BRW_Joy" to 0.42f, "EYE_Joy" to 0.35f, "MTH_Up" to 0.55f, "MTH_Fun" to 0.38f
+            ),
+            // 单眼眨眼：只依赖当前资产确实提供的 EYE_Close_R（旧模型的 EYE_Joy_L 已不存在）
+            "WINK" to mapOf(
+                "EYE_Close_R" to 1.0f, "BRW_Fun" to 0.60f, "MTH_Fun" to 0.65f, "HA_Fung1" to 0.75f
+            ),
+            "BLUSH_FACE" to mapOf(
+                "BRW_Sorrow" to 0.72f, "EYE_Joy" to 0.55f, "EYE_Close" to 0.22f,
+                "MTH_Fun" to 0.42f, "MTH_Up" to 0.24f
+            ),
+            "CRY" to mapOf(
+                "BRW_Sorrow" to 0.90f, "EYE_Sorrow" to 0.82f, "MTH_Sorrow" to 0.68f, "MTH_Down" to 0.32f
+            ),
+            "CURIOUS" to mapOf(
+                "BRW_Surprised" to 0.65f, "EYE_Surprised" to 0.36f, "MTH_O" to 0.22f
+            ),
+            "POUT" to mapOf(
+                "BRW_Angry" to 0.90f, "EYE_Angry" to 0.68f, "MTH_U" to 0.78f, "MTH_Up" to 0.32f
+            ),
+            "SURPRISED" to mapOf(
+                "BRW_Surprised" to 0.85f, "EYE_Surprised" to 0.82f, "MTH_O" to 0.48f
+            ),
+            "SLEEPY" to mapOf(
+                "BRW_Sorrow" to 0.45f, "EYE_Close" to 0.72f, "MTH_Neutral" to 0.35f, "MTH_Down" to 0.18f
+            ),
+            "SMUG" to mapOf(
+                "BRW_Fun" to 0.85f, "EYE_Joy" to 0.28f, "EYE_Angry" to 0.25f,
+                "MTH_Fun" to 0.78f, "MTH_Up" to 0.28f, "HA_Fung1" to 0.95f
+            ),
+            // 中性：旧模型的 EYE_Natural 当前资产没有，只保留嘴部中性形变
+            "NEUTRAL" to mapOf("MTH_Neutral" to 0.40f)
+        )
+
+        /** 情绪枚举名 → 复用的预设名 */
+        internal val PRESET_ALIASES: Map<String, String> = mapOf(
+            "ANGRY" to "POUT",
+            "SAD" to "CRY",
+            "SHY" to "BLUSH_FACE",
+            "CONFIDENT" to "SMUG",
+            "THINKING" to "CURIOUS"
+        )
+
+        /** 表情与口型/眨眼真正依赖的全部 morph 名（资产契约测试的断言集）。 */
+        internal val REQUIRED_MORPH_KEYS: Set<String> =
+            PRESET_DEFS.values.flatMap { it.keys }.toSet() + MOUTH_KEYS.toSet()
     }
 
     val morphCount: Int = morphTargetNames.size
@@ -46,48 +99,17 @@ class FaceRig(morphTargetNames: Array<String>) {
     }
 
     private fun buildPresets() {
-        presets["JOY"] = buildPreset(
-            "BRW_Joy" to 0.75f, "EYE_Joy" to 0.90f, "MTH_Joy" to 0.72f, "HA_Fung1" to 0.60f
-        )
-        presets["SMILE"] = buildPreset(
-            "BRW_Joy" to 0.42f, "EYE_Joy" to 0.35f, "MTH_Up" to 0.55f, "MTH_Fun" to 0.38f
-        )
-        presets["WINK"] = buildPreset(
-            "EYE_Close_R" to 1.0f, "EYE_Joy_L" to 0.78f, "BRW_Fun" to 0.60f, "MTH_Fun" to 0.65f, "HA_Fung1" to 0.75f
-        )
-        presets["BLUSH_FACE"] = buildPreset(
-            "BRW_Sorrow" to 0.72f, "EYE_Joy" to 0.55f, "EYE_Close" to 0.22f, "MTH_Fun" to 0.42f, "MTH_Up" to 0.24f
-        )
-        presets["CRY"] = buildPreset(
-            "BRW_Sorrow" to 0.90f, "EYE_Sorrow" to 0.82f, "MTH_Sorrow" to 0.68f, "MTH_Down" to 0.32f
-        )
-        presets["CURIOUS"] = buildPreset(
-            "BRW_Surprised" to 0.65f, "EYE_Surprised" to 0.36f, "MTH_O" to 0.22f
-        )
-        presets["POUT"] = buildPreset(
-            "BRW_Angry" to 0.90f, "EYE_Angry" to 0.68f, "MTH_U" to 0.78f, "MTH_Up" to 0.32f
-        )
-        presets["SURPRISED"] = buildPreset(
-            "BRW_Surprised" to 0.85f, "EYE_Surprised" to 0.82f, "MTH_O" to 0.48f
-        )
-        presets["SLEEPY"] = buildPreset(
-            "BRW_Sorrow" to 0.45f, "EYE_Close" to 0.72f, "MTH_Neutral" to 0.35f, "MTH_Down" to 0.18f
-        )
-        presets["SMUG"] = buildPreset(
-            "BRW_Fun" to 0.85f, "EYE_Joy" to 0.28f, "EYE_Angry" to 0.25f,
-            "MTH_Fun" to 0.78f, "MTH_Up" to 0.28f, "HA_Fung1" to 0.95f
-        )
-        presets["NEUTRAL"] = buildPreset("EYE_Natural" to 0.20f, "MTH_Neutral" to 0.40f)
-        presets["ANGRY"] = presets["POUT"]!!
-        presets["SAD"] = presets["CRY"]!!
-        presets["SHY"] = presets["BLUSH_FACE"]!!
-        presets["CONFIDENT"] = presets["SMUG"]!!
-        presets["THINKING"] = presets["CURIOUS"]!!
+        for ((name, weights) in PRESET_DEFS) {
+            presets[name] = buildPreset(weights)
+        }
+        for ((alias, target) in PRESET_ALIASES) {
+            presets[alias] = presets.getValue(target)
+        }
     }
 
-    private fun buildPreset(vararg pairs: Pair<String, Float>): FloatArray {
+    private fun buildPreset(weights: Map<String, Float>): FloatArray {
         val arr = FloatArray(morphCount)
-        for ((key, value) in pairs) {
+        for ((key, value) in weights) {
             val idx = index[key] ?: continue
             arr[idx] = value.coerceIn(0f, 1f)
         }
@@ -116,7 +138,7 @@ class FaceRig(morphTargetNames: Array<String>) {
         mouthOpen: Float,
         dtSeconds: Float
     ) {
-        val preset = presets[expression] ?: presets[emotion.name] ?: presets["SMILE"]!!
+        val preset = presets[expression] ?: presets[emotion.name] ?: presets.getValue("SMILE")
         val count = min(preset.size, out.size)
         if (!hasSmoothedInit || dtSeconds >= 1.0f) {
             java.util.Arrays.fill(smoothedBaseWeights, 0f)
