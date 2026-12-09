@@ -2,6 +2,7 @@ package com.persona.ar.ar
 
 import kotlin.math.PI
 import kotlin.math.atan2
+import kotlin.math.hypot
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -325,6 +326,50 @@ object SpatialMath3D {
             outPoint[1] = planeY
             outPoint[2] = camPosZ + hz * dist
         }
+    }
+
+    /**
+     * 平面未识别时的估算落点：把轻触射线投到「相机下方 [surfaceDropMeters] 的假想水平面」上。
+     * 与 [intersectRayWithHorizontalPlane] 不同，结果**永远落在平面上**（平视时也不会抬高），
+     * 水平距离限制在 0.30–1.60m，避免落点飞到几米外；用于 AR 引擎迟迟不产出平面时仍能召唤模型。
+     */
+    fun estimateFallbackAnchor(
+        screenX: Float,
+        screenY: Float,
+        verticalFovDeg: Float,
+        aspect: Float,
+        camRight: FloatArray,
+        camUp: FloatArray,
+        camForward: FloatArray,
+        camPosX: Float,
+        camPosY: Float,
+        camPosZ: Float,
+        surfaceDropMeters: Float,
+        fallbackDistanceMeters: Float,
+        outPoint: FloatArray
+    ) {
+        val ray = FloatArray(3)
+        screenToWorldRay(screenX, screenY, verticalFovDeg, aspect, camRight, camUp, camForward, ray)
+        val planeY = camPosY - surfaceDropMeters
+        val hLen = hypot(ray[0], ray[2])
+        val hx: Float
+        val hz: Float
+        if (hLen > 1e-4f) {
+            hx = ray[0] / hLen
+            hz = ray[2] / hLen
+        } else {
+            hx = 0f
+            hz = -1f
+        }
+        val desired = if (ray[1] < -1e-4f && hLen > 1e-4f) {
+            (camPosY - planeY) / -ray[1] * hLen
+        } else {
+            fallbackDistanceMeters
+        }
+        val horizontal = desired.coerceIn(0.30f, 1.60f)
+        outPoint[0] = camPosX + hx * horizontal
+        outPoint[1] = planeY
+        outPoint[2] = camPosZ + hz * horizontal
     }
 
     /**

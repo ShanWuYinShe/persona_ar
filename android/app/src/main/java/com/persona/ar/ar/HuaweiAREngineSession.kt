@@ -249,10 +249,29 @@ class HuaweiAREngineSession(private val context: Context) {
                 runCatching { plane.isPoseInPolygon(hit.hitPose) }.getOrDefault(true)
         }
         if (horizontal == null) {
-            // 没有水平向上平面时不落锚：接受任意命中会把模型锚到墙面或远处平面。
+            // 没有水平向上平面时不能落真实锚点（接受任意命中会把模型锚到墙面），
+            // 也不能让用户「点了没反应」：按拖拽路径同样的相机基，把轻触射线投到相机下方 35cm 的
+            // 假想桌面上，先渲染出来；之后拖拽/再次点击仍会走真实 hitTest 建锚。
             val pointCount = runCatching { frame.pointCloud?.points?.remaining()?.div(3) }.getOrNull()
             val planes = runCatching { session?.allPlanes?.size }.getOrNull()
-            Log.i(TAG, "place miss: hits=${hitList.size} planes=$planes pointCloud=$pointCount track=${frame.trackingState} 无水平向上平面")
+            val tracking = frame.camera.trackingState == com.huawei.hiar.ARTrackable.TrackingState.TRACKING
+            val s = _spatialAnchor.value
+            if (!tracking || s.cameraAspect <= 0f) {
+                Log.i(TAG, "place miss: hits=${hitList.size} planes=$planes pointCloud=$pointCount track=${frame.trackingState} 无水平向上平面")
+                return
+            }
+            val fallbackWorld = FloatArray(3)
+            SpatialMath3D.estimateFallbackAnchor(
+                xNorm, yNorm, s.effectiveVerticalFovDegrees, s.cameraAspect,
+                floatArrayOf(s.cameraRightX, s.cameraRightY, s.cameraRightZ),
+                floatArrayOf(s.cameraUpX, s.cameraUpY, s.cameraUpZ),
+                floatArrayOf(s.cameraForwardX, s.cameraForwardY, s.cameraForwardZ),
+                s.cameraPosX, s.cameraPosY, s.cameraPosZ, 0.35f, 0.9f, fallbackWorld
+            )
+            pendingAnchorWorld = fallbackWorld
+            Log.i(TAG, "place fallback: planes=$planes 无水平向上平面 → 估算落点 (" +
+                "${fallbackWorld[0]},${fallbackWorld[1]},${fallbackWorld[2]})")
+            publishLocked(frame)
             return
         }
         runCatching { anchor?.detach() }
@@ -274,13 +293,7 @@ class HuaweiAREngineSession(private val context: Context) {
         SpatialMath3D.normalize3(up)
         SpatialMath3D.normalize3(forward)
 
-        val aspect = displayWidth.toFloat() / displayHeight.toFloat().coerceAtLeast(1f)
-        val fov = runCatching {
-            val m = FloatArray(16)
-            camera.getProjectionMatrix(m, 0, 0.1f, 100f)
-            val cot = m[5]
-            if (abs(cot) > 1e-4f) Math.toDegrees(2.0 * atan(1.0 / cot.toDouble())).toFloat() else 62f
-        }.getOrDefault(62f).coerceIn(35f, 88f)
+        val (fov, aspect) = frameFovAspect(frame)
 
         val anchorPose = anchor?.pose
         val world = dragWorld ?: pendingAnchorWorld ?: anchorPose?.translationOrZero() ?: run {
@@ -354,6 +367,17 @@ class HuaweiAREngineSession(private val context: Context) {
             deskTextureConfidence = 1f,
             visualTrackingConfidence = if (camera.trackingState == com.huawei.hiar.ARTrackable.TrackingState.TRACKING) 1f else 0f
         )
+    }
+
+    private fun frameFovAspect(frame: ARFrame): Pair<Float, Float> {
+        val aspect = displayWidth.toFloat() / displayHeight.toFloat().coerceAtLeast(1f)
+        val fov = runCatching {
+            val m = FloatArray(16)
+            frame.camera.getProjectionMatrix(m, 0, 0.1f, 100f)
+            val cot = m[5]
+            if (abs(cot) > 1e-4f) Math.toDegrees(2.0 * atan(1.0 / cot.toDouble())).toFloat() else 62f
+        }.getOrDefault(62f).coerceIn(35f, 88f)
+        return fov to aspect
     }
 
     private fun ARPose.translationOrZero(): FloatArray = floatArrayOf(tx(), ty(), tz())

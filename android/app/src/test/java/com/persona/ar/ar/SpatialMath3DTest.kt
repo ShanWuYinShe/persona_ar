@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
+import kotlin.math.sqrt
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -264,5 +265,36 @@ class SpatialMath3DTest {
         )
         assertTrue("智能手机竖屏垂直 FOV 应在 50~85° 之间，实际 $fov", fov in 50f..85f)
         assertTrue(abs(fov - 62f) < 25f)
+    }
+
+    /**
+     * 平面未识别时的估算落点：永远落在假想支撑面上，水平距离在 0.30–1.60m 之间，
+     * 避免「点了没反应」或落点飞到几米外。
+     */
+    @Test
+    fun `fallback anchor always lands on estimated surface`() {
+        val right = floatArrayOf(1f, 0f, 0f)
+        val up = floatArrayOf(0f, 1f, 0f)
+        val aspect = 1080f / 2340f
+        val out = FloatArray(3)
+        fun horizontalDistance(): Float = sqrt(out[0] * out[0] + out[2] * out[2])
+
+        // 向下 30° 轻触屏幕中心：落在「相机下方 0.35m」平面上，水平距离 ≈ 0.61m
+        val down = floatArrayOf(0f, -0.5f, -0.8660254f)
+        SpatialMath3D.estimateFallbackAnchor(0.5f, 0.5f, 62f, aspect, right, up, down, 0f, 1.2f, 0f, 0.35f, 0.9f, out)
+        assertEquals(0.85f, out[1], 1e-3f)
+        assertEquals(0.606f, horizontalDistance(), 0.01f)
+
+        // 完全平视：不会把落点抬到相机高度，仍贴在平面上，距离取默认 0.9m
+        val level = floatArrayOf(0f, 0f, -1f)
+        SpatialMath3D.estimateFallbackAnchor(0.5f, 0.5f, 62f, aspect, right, up, level, 0f, 1.2f, 0f, 0.35f, 0.9f, out)
+        assertEquals(0.85f, out[1], 1e-3f)
+        assertEquals(0.9f, horizontalDistance(), 0.01f)
+
+        // 近乎垂直俯视：水平距离被下限 0.30m 夹住，模型不会落在脚下
+        val steep = floatArrayOf(0f, -0.999f, -0.04f)
+        SpatialMath3D.estimateFallbackAnchor(0.5f, 0.5f, 62f, aspect, right, up, steep, 0f, 1.2f, 0f, 0.35f, 0.9f, out)
+        assertEquals(0.85f, out[1], 1e-3f)
+        assertEquals(0.30f, horizontalDistance(), 0.01f)
     }
 }
