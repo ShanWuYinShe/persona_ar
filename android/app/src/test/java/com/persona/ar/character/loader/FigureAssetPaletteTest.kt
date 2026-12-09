@@ -1,5 +1,7 @@
 package com.persona.ar.character.loader
 
+import com.persona.ar.character.animation.GltfRigParser
+import com.persona.ar.character.animation.HumanoidBone
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -105,5 +107,41 @@ class FigureAssetPaletteTest {
         assertTrue("远端替身覆盖贴图缺失：$missingImages", missingImages.isEmpty())
         assertTrue("远端替身因子材质缺失：$missingMaterials", missingMaterials.isEmpty())
         assertTrue("远端贴图应取自样式器贴图集合", FigureStyledAssetNames.REMOTE_LOOK_IMAGES.all { it in FigureStyledAssetNames.STYLED_IMAGES })
+    }
+
+    @Test
+    fun `styled glb rebuild keeps real asset parseable and rigged`() {
+        val bytes = assetFile().readBytes()
+        val chunks = chunks()
+        val images = PersonaPaletteMath.extractImageBytesByName(chunks)
+        val hair = images[FigureStyledAssetNames.HAIR_FRONT]
+        assertNotNull("资产缺少前发贴图，重着色链路失效", hair)
+
+        val patched = PersonaPaletteMath.patchGlb(
+            originalGlb = bytes,
+            materialBaseColorOverrides = mapOf(
+                FigureStyledAssetNames.BROW to floatArrayOf(1f, 0f, 0f, 1f)
+            ),
+            imageByteOverrides = mapOf(FigureStyledAssetNames.HAIR_FRONT to hair!!)
+        )
+        assertNotNull("patchGlb 在真实资产上返回 null", patched)
+
+        val reparsed = PersonaPaletteMath.parseGlb(patched!!)
+        assertNotNull("重建后的 GLB 无法再次解析", reparsed)
+        val rig = GltfRigParser.parse(patched)
+        assertNotNull("重建后的 GLB 无法被骨骼解析器读取", rig)
+        assertEquals("重建过程不应改变骨骼映射", HumanoidBone.values().size, rig!!.humanoid.size)
+
+        val materials = reparsed!!.root.getAsJsonArray("materials")
+        var browFound = false
+        for (i in 0 until materials.size()) {
+            val material = materials[i].asJsonObject
+            if (material.get("name")?.asString != FigureStyledAssetNames.BROW) continue
+            browFound = true
+            val color = material.getAsJsonObject("pbrMetallicRoughness").getAsJsonArray("baseColorFactor")
+            assertEquals(1f, color[0].asFloat, 1e-5f)
+            assertEquals(0f, color[1].asFloat, 1e-5f)
+        }
+        assertTrue("材质覆盖未写入重建后的 GLB", browFound)
     }
 }
