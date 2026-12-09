@@ -130,42 +130,49 @@ fun VoiceInputBar(
                         showInteractSheet = false
                     }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    val quickActions = listOf(
+                // 动作演出：主界面直接触发，无需进设置页；触发后抽屉保持打开，便于连续试演与调试
+                Text(
+                    text = "动作演出",
+                    color = borderColor.copy(alpha = 0.65f),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                val actionRows = listOf(
+                    listOf(
                         "挥手" to ActionType.WAVE,
+                        "点头" to ActionType.NOD,
+                        "摇头" to ActionType.SHAKE_HEAD,
+                        "鞠躬" to ActionType.BOW
+                    ),
+                    listOf(
+                        "跳跃" to ActionType.JUMP,
+                        "噘嘴" to ActionType.POUT,
                         "害羞" to ActionType.BLUSH,
-                        "傲娇" to ActionType.POUT,
+                        "打哈欠" to ActionType.YAWN
+                    ),
+                    listOf(
+                        "打瞌睡" to ActionType.SLEEP,
                         "得意" to ActionType.SMUG,
-                        "雀跃" to ActionType.JUMP,
-                        "打盹" to ActionType.SLEEP
+                        "待机" to ActionType.IDLE
                     )
-                    quickActions.forEach { (label, action) ->
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 42.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(Color(0xFFFFEDF3))
-                                .border(1.dp, borderColor.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
-                                .clickable {
-                                    onPreviewAction(action)
-                                    showInteractSheet = false
-                                }
-                                .padding(horizontal = 4.dp, vertical = 8.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = label,
-                                color = borderColor,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                softWrap = false
+                )
+                for (row in actionRows) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        for ((label, action) in row) {
+                            GameMiniChip(
+                                title = label,
+                                isSelected = false,
+                                activeColor = Color(0xFFFFD54F),
+                                onClick = { onPreviewAction(action) },
+                                modifier = Modifier.weight(1f)
                             )
+                        }
+                        if (row.size < 4) {
+                            Spacer(modifier = Modifier.weight((4 - row.size).toFloat()))
                         }
                     }
                 }
@@ -248,24 +255,32 @@ fun VoiceInputBar(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // 左翼辅助按键：触碰互动折叠胶囊（矢量手势图标）
-            Box(
-                modifier = Modifier
-                    .size(46.dp)
-                    .clip(CircleShape)
-                    .background(if (showInteractSheet) Color(0xFFFFD54F) else creamBg)
-                    .border(1.5.dp, borderColor, CircleShape)
-                    .clickable {
-                        showInteractSheet = !showInteractSheet
-                        if (showInteractSheet) showTextInput = false
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.TouchApp,
-                    contentDescription = "触碰互动菜单",
-                    tint = borderColor,
-                    modifier = Modifier.size(20.dp)
+            // 左翼辅助按键：动作与互动抽屉（带「动作」文字标签，避免只靠图标猜）
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(CircleShape)
+                        .background(if (showInteractSheet) Color(0xFFFFD54F) else creamBg)
+                        .border(1.5.dp, borderColor, CircleShape)
+                        .clickable {
+                            showInteractSheet = !showInteractSheet
+                            if (showInteractSheet) showTextInput = false
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.TouchApp,
+                        contentDescription = "动作与互动菜单（触碰 + 动作演出）",
+                        tint = borderColor,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Text(
+                    text = "动作",
+                    color = borderColor,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold
                 )
             }
 
