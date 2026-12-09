@@ -238,11 +238,8 @@ def main():
 
     # ---- C. 骨骼节点写单位旋转 + 由新世界位置推出的局部平移 ----
     new_pos = {i: new_world_position(i) for i in range(len(nodes))}
-    touched = set()
     for i in range(len(nodes)):
-        is_bone_like = ('mesh' not in nodes[i]) and (i in joint_set or i in children)
-        if not is_bone_like:
-            continue
+        # 网格节点不参与骨骼坐标系规范化：蒙皮时 mesh 世界矩阵会抵消，非蒙皮件保持原变换
         if 'mesh' in nodes[i]:
             continue
         p = new_pos[i]
@@ -252,7 +249,6 @@ def main():
         nodes[i]['rotation'] = [0.0, 0.0, 0.0, 1.0]
         if 'scale' not in nodes[i]:
             nodes[i]['scale'] = [1.0, 1.0, 1.0]
-        touched.add(i)
 
     # 根节点（Armature）不再承担偏航
     for r in roots:
