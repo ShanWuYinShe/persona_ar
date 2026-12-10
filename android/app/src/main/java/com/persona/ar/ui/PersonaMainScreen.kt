@@ -702,8 +702,15 @@ fun PersonaMainScreen(
             }
         }
 
+        // 用户已经成功把伙伴召唤出来 → 说明引导已经达成，自动收起（不必再点「知道啦」）
+        LaunchedEffect(uiState.spatialAnchor.isAnchored) {
+            if (uiState.spatialAnchor.isAnchored && !uiState.onboardingDone) {
+                viewModel.dismissOnboarding()
+            }
+        }
+
         // 首次使用引导：只出现一次，说明「扫平面 → 轻触召唤 → 拖动/旋转」三步
-        if (!uiState.onboardingDone) {
+        if (isUiVisible && !uiState.onboardingDone) {
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -741,7 +748,7 @@ fun PersonaMainScreen(
         }
 
         // 切换人格后新外观仍在准备：给出明确提示，避免「点了没反应」
-        if (uiState.isFigureLoading) {
+        if (isUiVisible && uiState.isFigureLoading) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
