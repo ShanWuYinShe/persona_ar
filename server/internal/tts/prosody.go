@@ -44,16 +44,25 @@ var emotionProsody = map[model.EmotionType]Prosody{
 
 // ProsodyFor 计算最终韵律：情绪基础表 + 好感度微调。
 func ProsodyFor(emotion model.EmotionType, affinity int) Prosody {
-	base, ok := emotionProsody[emotion]
-	if !ok {
-		base = emotionProsody[model.EmotionNeutral]
-	}
+	base := emotionProsody[normalizeEmotion(emotion)]
 	bonus := affinityProsody(affinity)
 	return Prosody{
 		Rate:   formatPercent(clampInt(parsePercent(base.Rate)+parsePercent(bonus.Rate), -30, 30)),
 		Pitch:  formatPitch(clampInt(parsePitchHz(base.Pitch)+parsePitchHz(bonus.Pitch), -40, 40)),
 		Volume: formatPercent(clampInt(parsePercent(base.Volume)+parsePercent(bonus.Volume), -30, 30)),
 	}
+}
+
+// normalizeEmotion 把未知/空情绪归一为 NEUTRAL，已知情绪原样返回。
+// 判定直接查 emotionProsody 这同一份枚举表，ProsodyFor 与缓存键共用本函数，
+// 新增情绪只需扩表一处，不会出现「韵律回退了、键没回退」（或反之）的漂移。
+// 缓存键用归一后情绪入哈希：未知情绪与 NEUTRAL 韵律相同、除情绪串外入键字段全同，
+// 合成出的音频也相同，不归一会同句多存一份内容相同的缓存。
+func normalizeEmotion(emotion model.EmotionType) model.EmotionType {
+	if _, ok := emotionProsody[emotion]; !ok {
+		return model.EmotionNeutral
+	}
+	return emotion
 }
 
 // affinityProsody 好感度对韵律的细微加成：越熟悉，语速越快一点、音调略高一点，

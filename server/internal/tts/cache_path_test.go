@@ -199,18 +199,26 @@ func TestCachePathVoiceFallbackAndTrim(t *testing.T) {
 	}
 }
 
-// TestCachePathUnknownEmotionCharacterization 刻画当前实现：未知情绪的韵律回退 NEUTRAL，
-// 但缓存 key 哈希的是原始情绪字符串，故路径与 NEUTRAL 不同（同一句话会多存一份音频，
-// 音频内容并无错误）。此处仅锁定现状以便统一策略时显式改测试；详见 PR「遗留」。
-func TestCachePathUnknownEmotionCharacterization(t *testing.T) {
+// TestCachePathUnknownEmotionNormalizedToNeutral 未知/空情绪入键前归一为 NEUTRAL：
+// 其韵律本就回退 NEUTRAL（cachePath 与 ProsodyFor 共用 normalizeEmotion 的同一份枚举），
+// 故同文本/音色/好感度下未知情绪必须与 NEUTRAL 得到同一缓存路径，不再各存一份内容相同的音频
+// （旧行为：哈希原始情绪串、路径不同，见 PR #101 遗留 2）。
+func TestCachePathUnknownEmotionNormalizedToNeutral(t *testing.T) {
 	s, _ := newEdgeCacheTestSynthesizer(t)
 	if ProsodyFor(model.EmotionType("UNKNOWN"), 0) != ProsodyFor(model.EmotionNeutral, 0) {
-		t.Fatalf("前置条件不成立: 未知情绪韵律应回退 NEUTRAL")
+		t.Fatalf("前置条件不成立: 未知情绪韵律应回退 NEUTRAL, 实际 %+v", ProsodyFor(model.EmotionType("UNKNOWN"), 0))
 	}
-	neutral := s.CachePath("你好世界", "voice-a", model.EmotionNeutral, 0)
-	unknown := s.CachePath("你好世界", "voice-a", model.EmotionType("UNKNOWN"), 0)
-	if unknown == neutral {
-		t.Fatalf("现状应为未知情绪路径与 NEUTRAL 不同: 未知=%q NEUTRAL=%q", unknown, neutral)
+	for _, emotion := range []model.EmotionType{model.EmotionType("UNKNOWN"), model.EmotionType("")} {
+		for _, affinity := range []int{0, 30, 100} {
+			neutral := s.CachePath("你好世界", "voice-a", model.EmotionNeutral, affinity)
+			unknown := s.CachePath("你好世界", "voice-a", emotion, affinity)
+			if unknown == "" || neutral == "" {
+				t.Fatalf("情绪 %q 好感度 %d: 路径不应为空串, 未知=%q NEUTRAL=%q", emotion, affinity, unknown, neutral)
+			}
+			if unknown != neutral {
+				t.Errorf("情绪 %q 好感度 %d: 应与 NEUTRAL 同路径, 未知=%q NEUTRAL=%q", emotion, affinity, unknown, neutral)
+			}
+		}
 	}
 }
 
