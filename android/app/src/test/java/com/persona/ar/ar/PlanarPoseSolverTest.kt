@@ -204,4 +204,53 @@ class PlanarPoseSolverTest {
         )
         assertFalse(result.valid)
     }
+
+    /**
+     * 噪声基线：给所有地标观测叠加高斯像素噪声（sigma 以 1080 宽屏幕的像素计），
+     * 解算出的相机位置相对真值的绝对误差必须保持在 cm 级，作为后续调参与真机对比的量化基线。
+     */
+    @Test
+    fun `pixel noise keeps camera error within cm baseline`() {
+        val landmarks = makeLandmarks()
+        val count = landmarks.size / 3
+        val cam = floatArrayOf(0.12f, 0.37f, 0.60f)
+        val basis = lookAtBasis(cam, floatArrayOf(0f, 0.02f, 0f))
+
+        fun worstErrorMeters(pixels: Float): Float {
+            val sigma = pixels / 1080f
+            var worst = 0f
+            repeat(20) { seed ->
+                val rnd = java.util.Random(seed.toLong() * 7919 + 17)
+                val obsX = FloatArray(count)
+                val obsY = FloatArray(count)
+                projectAll(landmarks, count, cam, basis, obsX, obsY)
+                for (i in 0 until count) {
+                    obsX[i] += (rnd.nextGaussian() * sigma).toFloat()
+                    obsY[i] += (rnd.nextGaussian() * sigma).toFloat()
+                }
+                val r = PlanarPoseSolver.solveCameraPosition(
+                    fov, aspect, basis.right, basis.up, basis.forward,
+                    landmarks, count, obsX, obsY,
+                    cam[0], cam[1], cam[2]
+                )
+                assertTrue("噪声下解算不应失败", r.valid)
+                val dx = r.cameraX - cam[0]
+                val dy = r.cameraY - cam[1]
+                val dz = r.cameraZ - cam[2]
+                worst = maxOf(worst, sqrt(dx * dx + dy * dy + dz * dz))
+            }
+            return worst
+        }
+
+        // 实测（20 个固定种子）：2px → 0.4cm、4px → 0.8cm。阈值取 ~2.5 倍余量，
+        // 既不被随机种子抖动误伤，又能在解算精度退化时报警；真机对比时同步复核这两个数字。
+        for ((pixels, limitMeters) in listOf(2f to 0.010f, 4f to 0.020f)) {
+            val worst = worstErrorMeters(pixels)
+            println("[noise-baseline] ${pixels}px 最坏位置误差 = ${String.format("%.1f", worst * 100)} cm")
+            assertTrue(
+                "${pixels}px 像素噪声下最坏位置误差 ${String.format("%.1f", worst * 100)}cm 应不超过 ${String.format("%.0f", limitMeters * 100)}cm",
+                worst <= limitMeters
+            )
+        }
+    }
 }
