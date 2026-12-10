@@ -28,6 +28,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -698,6 +699,44 @@ fun PersonaMainScreen(
             LaunchedEffect(Unit) {
                 delay(120)
                 isShutterFlashing = false
+            }
+        }
+
+        // 首次使用引导：只出现一次，说明「扫平面 → 轻触召唤 → 拖动/旋转」三步
+        if (!uiState.onboardingDone) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 18.dp)
+                    .padding(bottom = 200.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Color(0xF7FFFDF9))
+                    .border(1.5.dp, Color(0xFF281C38), RoundedCornerShape(18.dp))
+                    .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "第一次见面？三步把她请到桌上",
+                    color = Color(0xFF281C38),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Black
+                )
+                Text(
+                    text = "① 手机对着桌面慢慢平移，等锚点环出现\n② 轻触画面召唤伙伴\n③ 单指拖动移动，双指旋转 / 缩放",
+                    color = Color(0xFF6B587B),
+                    fontSize = 11.sp,
+                    lineHeight = 17.sp
+                )
+                Row(modifier = Modifier.align(Alignment.End)) {
+                    TextButton(onClick = { viewModel.dismissOnboarding() }) {
+                        Text(
+                            text = "知道啦",
+                            color = Color(0xFFFF4E8E),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Black
+                        )
+                    }
+                }
             }
         }
 

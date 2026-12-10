@@ -30,6 +30,8 @@ data class PersonaSettingsSnapshot(
     @SerializedName("show_guide_hints") val showGuideHints: Boolean = true,
     /** 附近同房间替身名牌是否显示 */
     @SerializedName("show_nearby_tags") val showNearbyTags: Boolean = true,
+    /** 首次使用引导是否已看过（只看一次） */
+    @SerializedName("onboarding_done") val onboardingDone: Boolean = false,
     @SerializedName("active_model_id") val activeModelId: String = "hoshino",
     @SerializedName("installed_model_ids") val installedModelIds: List<String> = listOf("hoshino", "luna"),
     @SerializedName("bond_level") val bondLevel: Int = 1,
