@@ -33,8 +33,13 @@ var (
 	// reTTSSpace 压缩空白。
 	reTTSSpace = regexp.MustCompile(`\s+`)
 
-	// reTTSSpaceAroundPunct 去掉紧贴中文标点的空格，避免念出突兀停顿。
-	reTTSSpaceAroundPunct = regexp.MustCompile(`\s+([，。！？、；：…])|([，。！？、；：…])\s+`)
+	// reTTSSpaceBeforePunct / reTTSSpaceAfterPunct 分开去掉标点前、标点后的空格。
+	// 两步必须先后各跑一趟：若用单条 alternation 正则一趟替换，「你好 ， 世界」里
+	// 「空格+标点」匹配会消费掉标点，后面的「标点+空格」在同一趟就轮不上了，
+	// 首趟结果「你好， 世界」再跑一趟才变「你好，世界」，即 CleanText 非幂等。
+	// 分开后首趟即得「你好，世界」，且 CleanText(CleanText(x)) == CleanText(x)。
+	reTTSSpaceBeforePunct = regexp.MustCompile(`\s+([，。！？、；：…])`)
+	reTTSSpaceAfterPunct  = regexp.MustCompile(`([，。！？、；：…])\s+`)
 
 	// reTTSMarkdown 不朗读的装饰符（加粗星号、标题井号、反引号）。
 	reTTSMarkdown = regexp.MustCompile("[*#\x60]")
@@ -70,7 +75,8 @@ func CleanText(raw string) string {
 	cleaned = filterTTSRunes(cleaned)
 	cleaned = removeNonSemanticParens(cleaned)
 	cleaned = reTTSEmptyParen.ReplaceAllString(cleaned, "")
-	cleaned = reTTSSpaceAroundPunct.ReplaceAllString(cleaned, "$1$2")
+	cleaned = reTTSSpaceBeforePunct.ReplaceAllString(cleaned, "$1")
+	cleaned = reTTSSpaceAfterPunct.ReplaceAllString(cleaned, "$1")
 	cleaned = reTTSSpace.ReplaceAllString(cleaned, " ")
 	cleaned = strings.TrimSpace(cleaned)
 
@@ -167,6 +173,18 @@ func truncateForTTS(text string, maxRunes int) string {
 		return ""
 	}
 	if !strings.ContainsAny(truncated, "。！？…") {
+		// 补句号前先让出一位，保证结果 rune 长度不超过上限 maxRunes：
+		// 硬截断时 truncated 恰为 maxRunes 长，直接追加会得到上限+1。
+		// 让位后末位可能落到空格上，再 TrimSpace，避免「字 。」这类
+		// 第二趟清洗会改变的结果（保 CleanText 幂等）。
+		truncatedRunes := []rune(truncated)
+		if len(truncatedRunes) >= maxRunes {
+			truncated = strings.TrimSpace(string(truncatedRunes[:maxRunes-1]))
+			if truncated == "" {
+				// 上限为 1 时没有空间同时保留正文与句号：保留正文不补句号，仍不超限。
+				return string(truncatedRunes[:maxRunes])
+			}
+		}
 		truncated += "。"
 	}
 	return truncated

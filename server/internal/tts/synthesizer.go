@@ -283,6 +283,9 @@ func (s *Synthesizer) GetCachePath(text, voice string) string {
 // OpenAI 兼容供应商的实际音色/模型来自全局配置而不是 persona.Voice，切换
 // TTS_OPENAI_VOICE / TTS_MODEL / TTS_BASE_URL 后若不参与 key，会错误复用旧音色的缓存。
 func (s *Synthesizer) cachePath(cleanedText, voice string, emotion model.EmotionType, prosody Prosody) string {
+	// 未知情绪的韵律已回退 NEUTRAL（见 ProsodyFor），入键同样归一，
+	// 否则同句同韵律却因原始情绪串不同而多存一份缓存、键与实际音频不一致。
+	emotion = normalizeEmotion(emotion)
 	hasher := sha256.New()
 	fmt.Fprintf(hasher, "%s\x00%s\x00%s\x00%s\x00%s\x00%s",
 		voice, string(emotion), prosody.Rate, prosody.Pitch, prosody.Volume, cleanedText)

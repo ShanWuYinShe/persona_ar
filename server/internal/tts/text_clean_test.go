@@ -9,10 +9,9 @@ import (
 // （剥标签 → 去舞台说明/颜文字 → 去 emoji 与符号 → 省略号/波浪号归一 → 压缩空白 → 截断）。
 // 期望值均按实现语义实测锁定，不是按直觉猜测。
 type cleanTextCase struct {
-	name            string
-	input           string
-	want            string
-	skipIdempotency bool
+	name  string
+	input string
+	want  string
 }
 
 var cleanTextCases = []cleanTextCase{
@@ -81,11 +80,10 @@ var cleanTextCases = []cleanTextCase{
 	{name: "纯 emoji 返回空", input: "😊✨", want: ""},
 	{name: "仅剩舞台说明返回空", input: "（小声）", want: ""},
 
-	// 已知非幂等：标点两侧同时有空格时，reTTSSpaceAroundPunct 的单趟替换
-	// 只吃掉标点前的一侧空格（「你好 ， 世界」→「你好， 世界」），
-	// 第二趟才吃掉标点后的空格。故本例期望锁定首趟输出，且跳过幂等断言；
-	// 详见 PR「遗留」。其余用例均应满足 CleanText(CleanText(x)) == CleanText(x)。
-	{name: "标点两侧空格仅首趟去前侧（非幂等）", input: "你好 ， 世界", want: "你好， 世界", skipIdempotency: true},
+	// 标点两侧同时有空格：标点前、标点后两步先后各跑一趟，两侧一并清掉，
+	// 首趟即得最终结果（旧单趟 alternation 正则只吃前侧、第二趟才吃后侧，非幂等，见 PR #101 遗留 1）。
+	{name: "标点两侧空格一并去除", input: "你好 ， 世界", want: "你好，世界"},
+	{name: "句号两侧空格一并去除", input: "你好 。 世界", want: "你好。世界"},
 }
 
 func TestCleanText(t *testing.T) {
@@ -100,12 +98,9 @@ func TestCleanText(t *testing.T) {
 }
 
 // TestCleanTextIdempotent 对幂等用例断言 CleanText(CleanText(x)) == CleanText(x)。
-// 唯一跳过的是上面标注的「标点两侧空格」一例，其首趟行为在 TestCleanText 中单独锁定。
+// 全部表驱动用例（含「标点两侧空格」一例）均纳入断言，不跳过任何一例。
 func TestCleanTextIdempotent(t *testing.T) {
 	for _, tc := range cleanTextCases {
-		if tc.skipIdempotency {
-			continue
-		}
 		first := CleanText(tc.input)
 		second := CleanText(first)
 		if second != first {
@@ -130,14 +125,39 @@ func TestCleanTextTruncation(t *testing.T) {
 	t.Run("无句末标点时硬截断并补句号", func(t *testing.T) {
 		input := strings.Repeat("你", maxSynthRunes+100)
 		got := CleanText(input)
-		// 实现特征：硬截断到上限后因全文无句末标点而追加「。」，故长度为上限 +1。
-		if n := len([]rune(got)); n != maxSynthRunes+1 {
-			t.Fatalf("硬截断: 期望 %d 个 rune（上限+补句号）, 实际 %d 个", maxSynthRunes+1, n)
+		// 长度契约：补句号前先让出一位，结果恰为上限、绝不超过上限（旧行为为上限+1，见 PR #101 遗留 4）。
+		if n := len([]rune(got)); n != maxSynthRunes {
+			t.Fatalf("硬截断: 期望 %d 个 rune（让位后补句号）, 实际 %d 个", maxSynthRunes, n)
 		}
 		if !strings.HasSuffix(got, "。") {
 			t.Fatalf("硬截断: 期望以补上的句号结尾, 实际结尾=%q", lastRunes(got, 20))
 		}
 	})
+}
+
+// TestTruncateForTTSWithinLimit 锁定截断长度契约：返回值 rune 长度恒 <= 上限。
+// 覆盖上限-1 / 上限 / 上限+1 三种输入长度，以及截断点恰好落在句号上时不重复补句号。
+func TestTruncateForTTSWithinLimit(t *testing.T) {
+	const limit = 10
+	cases := []struct{ name, input, want string }{
+		{name: "输入为上限-1不截断也不补句号", input: strings.Repeat("你", limit-1), want: strings.Repeat("你", limit-1)},
+		{name: "输入恰为上限不截断也不补句号", input: strings.Repeat("你", limit), want: strings.Repeat("你", limit)},
+		{name: "输入为上限+1时让位补句号且不超限", input: strings.Repeat("你", limit+1), want: strings.Repeat("你", limit-1) + "。"},
+		{name: "截断点恰为句号时不另补句号", input: strings.Repeat("你", limit-1) + "。你", want: strings.Repeat("你", limit-1) + "。"},
+	}
+	for _, tc := range cases {
+		got := truncateForTTS(tc.input, limit)
+		if got != tc.want {
+			t.Errorf("用例「%s」输入 %q（上限 %d）: 期望 %q, 实际 %q", tc.name, tc.input, limit, tc.want, got)
+		}
+		if n := len([]rune(got)); n > limit {
+			t.Errorf("用例「%s」结果长度 %d 超过上限 %d: %q", tc.name, n, limit, got)
+		}
+	}
+	// 上限为 1 时没有空间同时保留正文与句号：保留正文、不补句号，仍不超过上限。
+	if got := truncateForTTS("你好", 1); got != "你" {
+		t.Errorf("上限为 1 时截断: 期望 %q, 实际 %q", "你", got)
+	}
 }
 
 func firstRunes(s string, n int) string {
