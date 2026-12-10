@@ -40,6 +40,17 @@ jobs:
           go-version: "stable"
           cache-dependency-path: server/go.sum
 
+      - name: Go 格式与静态检查
+        working-directory: ./server
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "${unformatted}" ]; then
+            echo "::error title=gofmt::以下文件未格式化，请本地执行 gofmt -w ."
+            echo "${unformatted}"
+            exit 1
+          fi
+          go vet ./...
+
       - name: Run Go tests
         working-directory: ./server
         run: |
