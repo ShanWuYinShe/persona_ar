@@ -1070,8 +1070,32 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
 
     // --- 动态模型与商城系统 ---
 
+    private var figureLoadingWatchdog: Job? = null
+
+    /** 新外观安装完成：收起「正在准备外观」提示。 */
+    fun onFigureReady() {
+        figureLoadingWatchdog?.cancel()
+        _uiState.update { it.copy(isFigureLoading = false) }
+    }
+
+    /** 切换人格后立即提示，并在 20s 看门狗到点时兜底收起（避免异常路径一直转圈）。 */
+    private fun markFigureLoading() {
+        figureLoadingWatchdog?.cancel()
+        // 未锚定时 3D 视图不会挂载、也就不存在「正在加载」；挂了提示只会一直转圈，等看门狗兜底。
+        if (!_uiState.value.spatialAnchor.isAnchored) {
+            _uiState.update { it.copy(isFigureLoading = false) }
+            return
+        }
+        _uiState.update { it.copy(isFigureLoading = true) }
+        figureLoadingWatchdog = viewModelScope.launch {
+            delay(20_000)
+            _uiState.update { it.copy(isFigureLoading = false) }
+        }
+    }
+
     fun switchPersonaModel(modelId: String) {
         if (modelManager.switchModel(modelId)) {
+            markFigureLoading()
             interactionEpoch++
             voiceTurnEpoch++
             rawStreamingText = ""

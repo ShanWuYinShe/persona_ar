@@ -26,6 +26,8 @@ fun FilamentFigureView(
     modelAssetPath: String?,
     activeModel: PersonaModelManifest? = null,
     modifier: Modifier = Modifier,
+    /** 首次/切换后的模型资产安装完成（用于收起「正在准备外观」提示） */
+    onModelReady: () -> Unit = {},
     onHeadScreenPosition: ((Float, Float) -> Unit)? = null,
     onPickPartRequestReady: (((Int, Int, (FigurePickResult) -> Unit) -> Unit) -> Unit)? = null,
     onFigureCaptureReady: (((() -> Bitmap?)) -> Unit)? = null
@@ -92,7 +94,10 @@ fun FilamentFigureView(
                 .onFailure { Log.e(TAG, "读取/解析模型失败: $path (${targetModel?.id})", it) }
                 .getOrNull()
         }
-        model?.let { scene.installAsset(it) }
+        model?.let {
+            scene.installAsset(it)
+            onModelReady()
+        }
     }
 
     // 附近替身复用本机手办同一份 FilamentAsset（单 GLB），每个 persona 只加载关键覆盖贴图。

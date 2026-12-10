@@ -48,6 +48,8 @@ data class PersonaUiState(
     val isSpeaking: Boolean = false,
     val isUserSpeaking: Boolean = false,
     val isLoading: Boolean = false,
+    /** 切换人格后新外观 GLB 仍在准备/安装中（渲染就绪后自动收起） */
+    val isFigureLoading: Boolean = false,
     val isSettingsOpen: Boolean = false,
     val serverBaseUrl: String = "http://10.0.2.2:8000/",
     val isServerReachable: Boolean = false,
