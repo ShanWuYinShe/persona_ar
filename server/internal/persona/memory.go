@@ -130,9 +130,31 @@ func (m *MemoryManager) initDefaultMemories() {
 	}
 }
 
+// AddMemory 写入一条记忆，并在写入前按内容去重：
+// 同一 userID 下若已存在 UserID+PersonaID+Category+Content 全部相同的条目，
+// 则不新增条目，而是保留原条目 ID、把 Importance 更新为较大值、
+// 把 Timestamp 刷新为当前时间（表达「最近又提到」），落盘后返回该条目；
+// 未找到相同条目时照旧分配新 ID、追加并落盘。
+// 不同 PersonaID 或不同 Category 视为不同记忆，不合并
+// （避免把「喜欢猫」和「约定养猫」混成一条）。
+// 本去重不回溯清理：历史文件里可能已有的重复条目原样保留（用户可手动删），
+// 本次只保证未来不再新增重复，不删除任何既有数据。
 func (m *MemoryManager) AddMemory(userID, personaID, content, category string, importance int) model.MemoryItem {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+
+	now := float64(time.Now().Unix())
+	for i := range m.memories[userID] {
+		existing := &m.memories[userID][i]
+		if existing.UserID == userID && existing.PersonaID == personaID && existing.Category == category && existing.Content == content {
+			if importance > existing.Importance {
+				existing.Importance = importance
+			}
+			existing.Timestamp = now
+			m.saveToDiskUnsafe()
+			return *existing
+		}
+	}
 
 	item := model.MemoryItem{
 		ID:         fmt.Sprintf("mem_%d_%d", time.Now().UnixNano(), memorySeq.Add(1)),
@@ -141,7 +163,7 @@ func (m *MemoryManager) AddMemory(userID, personaID, content, category string, i
 		Category:   category,
 		Content:    content,
 		Importance: importance,
-		Timestamp:  float64(time.Now().Unix()),
+		Timestamp:  now,
 	}
 
 	m.memories[userID] = append(m.memories[userID], item)

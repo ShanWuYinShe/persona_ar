@@ -114,20 +114,107 @@ func TestMemoryManager_GetMemories_SortAndLimit(t *testing.T) {
 	}
 }
 
-// TestMemoryManager_AddMemory_NoDeduplication_CurrentBehavior 记录当前实现：
-// AddMemory 不去重，相同内容重复写入会产生多条、ID 不同。
-// 这是已知遗留（见 PR 正文），此处只锁定当前行为、不改业务代码。
-func TestMemoryManager_AddMemory_NoDeduplication_CurrentBehavior(t *testing.T) {
+// TestMemoryManager_AddMemory_Deduplication_SameContent 覆盖同内容去重语义：
+// 相同 UserID+PersonaID+Category+Content 连写多次只保留 1 条、原 ID 不变、
+// importance 取较大值，且 GetMemories / RecallRelevantMemories 不出现重复句子。
+// 不断言 Timestamp 严格变大（同秒内会 flaky），只断言不早于首次写入。
+func TestMemoryManager_AddMemory_Deduplication_SameContent(t *testing.T) {
 	mgr, _ := newTestMemoryManager(t)
 	first := mgr.AddMemory("u1", "hoshino", "重复写入的内容", MemoryCategoryUserFact, 3)
-	second := mgr.AddMemory("u1", "hoshino", "重复写入的内容", MemoryCategoryUserFact, 3)
+	second := mgr.AddMemory("u1", "hoshino", "重复写入的内容", MemoryCategoryUserFact, 5)
 
-	if first.ID == second.ID {
-		t.Fatalf("两次 AddMemory 应生成不同 ID, 实际均为 %q", first.ID)
+	if second.ID != first.ID {
+		t.Fatalf("同内容去重后应保留原 ID %q, 实际返回 %q", first.ID, second.ID)
+	}
+	if second.Importance != 5 {
+		t.Fatalf("去重后 importance 应取较大值 5, 实际 %d", second.Importance)
+	}
+	if second.Timestamp < first.Timestamp {
+		t.Fatalf("去重后 Timestamp 应刷新为不早于首次写入, first=%v second=%v", first.Timestamp, second.Timestamp)
 	}
 	got := mgr.GetMemories("u1", "hoshino", 0)
+	if len(got) != 1 {
+		t.Fatalf("同内容写入 2 次后应为 1 条, 实际 %d 条: %v", len(got), memoryContents(got))
+	}
+	if got[0].ID != first.ID || got[0].Importance != 5 {
+		t.Fatalf("落库条目应保留原 ID 且 importance 为较大值, 实际 %+v", got[0])
+	}
+
+	// 再以更低 importance 重写：仍为 1 条，importance 不下降。
+	third := mgr.AddMemory("u1", "hoshino", "重复写入的内容", MemoryCategoryUserFact, 2)
+	if third.ID != first.ID || third.Importance != 5 {
+		t.Fatalf("低 importance 重写应保留原条目且 importance 仍为 5, 实际 %+v", third)
+	}
+	if got := mgr.GetMemories("u1", "hoshino", 0); len(got) != 1 {
+		t.Fatalf("低 importance 重写后仍应为 1 条, 实际 %d 条: %v", len(got), memoryContents(got))
+	}
+
+	// 召回也不应出现重复句子。
+	recalled := mgr.RecallRelevantMemories("u1", "hoshino", "重复写入的内容", 0)
+	count := 0
+	for _, c := range memoryContents(recalled) {
+		if c == "重复写入的内容" {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("RecallRelevantMemories 中目标内容应只出现 1 次, 实际 %d 次: %v", count, memoryContents(recalled))
+	}
+}
+
+// TestMemoryManager_AddMemory_Deduplication_DifferentCategory 覆盖：
+// 内容与 PersonaID 相同但 Category 不同视为不同记忆，不合并（应为 2 条）。
+func TestMemoryManager_AddMemory_Deduplication_DifferentCategory(t *testing.T) {
+	mgr, _ := newTestMemoryManager(t)
+	mgr.AddMemory("u1", "hoshino", "相同的内容不同的分类", MemoryCategoryUserFact, 3)
+	mgr.AddMemory("u1", "hoshino", "相同的内容不同的分类", MemoryCategoryEmotionalPromise, 3)
+
+	got := mgr.GetMemories("u1", "hoshino", 0)
 	if len(got) != 2 {
-		t.Fatalf("当前实现不去重: 重复写入 2 次后期望 2 条, 实际 %d 条: %v", len(got), memoryContents(got))
+		t.Fatalf("不同 Category 的相同内容应保留 2 条, 实际 %d 条: %v", len(got), memoryContents(got))
+	}
+}
+
+// TestMemoryManager_AddMemory_Deduplication_DifferentPersona 覆盖：
+// 同 userID、内容与 Category 相同但 PersonaID 不同视为不同记忆，不合并（应为 2 条）。
+func TestMemoryManager_AddMemory_Deduplication_DifferentPersona(t *testing.T) {
+	mgr, _ := newTestMemoryManager(t)
+	mgr.AddMemory("u1", "hoshino", "相同的内容不同的角色", MemoryCategoryUserFact, 3)
+	mgr.AddMemory("u1", "other-persona", "相同的内容不同的角色", MemoryCategoryUserFact, 3)
+
+	got := mgr.GetMemories("u1", "", 0)
+	if len(got) != 2 {
+		t.Fatalf("不同 PersonaID 的相同内容应保留 2 条, 实际 %d 条: %v", len(got), memoryContents(got))
+	}
+}
+
+// TestMemoryManager_ExtractPreferenceFromDialogue_Deduplication 为集成型用例：
+// 同一句偏好连续抽取 3 次，规范化文本完全相同，记忆里只应有 1 条。
+// 注：抽取正则要求捕获组至少 2 字（[\p{Han}\w]{2,15}），单字「猫」不匹配，
+// 故用同义的「我喜欢猫咪」→「指挥官喜欢：猫咪。」验证同一去重路径。
+func TestMemoryManager_ExtractPreferenceFromDialogue_Deduplication(t *testing.T) {
+	mgr, _ := newTestMemoryManager(t)
+	var firstID string
+	for i := 0; i < 3; i++ {
+		item := mgr.ExtractPreferenceFromDialogue("u1", "hoshino", "我喜欢猫咪")
+		if item == nil {
+			t.Fatalf("第 %d 次抽取「我喜欢猫咪」不应返回 nil", i+1)
+		}
+		if item.Content != "指挥官喜欢：猫咪。" {
+			t.Fatalf("抽取内容应为规范化文本「指挥官喜欢：猫咪。」, 实际 %q", item.Content)
+		}
+		if i == 0 {
+			firstID = item.ID
+		} else if item.ID != firstID {
+			t.Fatalf("重复抽取应返回原条目 ID %q, 第 %d 次实际 %q", firstID, i+1, item.ID)
+		}
+	}
+	got := mgr.GetMemories("u1", "hoshino", 0)
+	if len(got) != 1 {
+		t.Fatalf("同一句偏好抽取 3 次后应只保留 1 条, 实际 %d 条: %v", len(got), memoryContents(got))
+	}
+	if got[0].Content != "指挥官喜欢：猫咪。" {
+		t.Fatalf("落库内容应为「指挥官喜欢：猫咪。」, 实际 %q", got[0].Content)
 	}
 }
 
