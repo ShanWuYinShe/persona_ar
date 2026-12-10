@@ -36,6 +36,7 @@ import com.google.android.filament.gltfio.UbershaderProvider
 import com.persona.ar.character.animation.AnimationInput
 import com.persona.ar.character.animation.FaceRig
 import com.persona.ar.character.animation.FigureAnimator
+import com.persona.ar.character.animation.FigureAppear
 import com.persona.ar.character.animation.GltfRig
 import com.persona.ar.character.animation.GltfRigParser
 import com.persona.ar.character.animation.HumanoidBone
@@ -114,6 +115,8 @@ class FigureScene(
     private var asset: FilamentAsset? = null
     private var assetRootInstance = 0
     private var assetScale = 1f
+    /** 出场动效起点（首次可见的帧时间，0 表示尚未开始） */
+    private var appearStartNanos = 0L
     private val assetPivot = FloatArray(3)
     private val headEntities = HashSet<Int>()
     private val readyRenderables = IntArray(64)
@@ -352,6 +355,7 @@ class FigureScene(
         poseSolver = model.rig?.let { PoseSolver(it) }
         animator = model.rig?.let { FigureAnimator(it) }
         lastAnimFrameNanos = 0L
+        appearStartNanos = 0L
 
         val box = newAsset.boundingBox
         val center = box.center
@@ -754,7 +758,16 @@ class FigureScene(
 
     private fun updateFigure(f: FigureFrameState) {
         if (assetRootInstance == 0) return
-        val k = if (f.anchored && (!f.isWorldAnchored || f.isInView)) assetScale * f.scale else 0f
+        val visible = f.anchored && (!f.isWorldAnchored || f.isInView)
+        // 出场动效：召唤成功 / 切换人格后 0.32s 内从 88% 缓动放大到 100%，避免「凭空弹出」
+        if (!visible) {
+            appearStartNanos = 0L
+        } else if (appearStartNanos == 0L) {
+            appearStartNanos = f.timeNanos
+        }
+        val appear = if (appearStartNanos == 0L) 1f
+        else FigureAppear.scaleAt(f.timeNanos - appearStartNanos)
+        val k = if (visible) assetScale * f.scale * appear else 0f
         FigureProjectionMath.buildModelMatrix(
             out = mModel,
             footX = footWorld[0],
