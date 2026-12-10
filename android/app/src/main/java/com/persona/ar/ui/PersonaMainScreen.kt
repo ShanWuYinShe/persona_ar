@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -248,6 +249,7 @@ fun PersonaMainScreen(
                 // 直接点远端替身 3D 本体：与名牌点击走同一入口，弹出 SpaceInteractionSheet
                 onRemoteAvatarTap = openSpaceInteraction,
                 onFigureCaptureReady = { provider -> figureFrameProvider = provider },
+                onFigureReady = { viewModel.onFigureReady() },
                 calibrationMode = uiState.spaceState.calibrationStep in 1..2,
                 calibrationPoints = uiState.spaceState.calibrationScreens,
                 onCalibrationTap = { x, y -> viewModel.onSpaceCalibrationTap(x, y) },
@@ -696,6 +698,31 @@ fun PersonaMainScreen(
             LaunchedEffect(Unit) {
                 delay(120)
                 isShutterFlashing = false
+            }
+        }
+
+        // 切换人格后新外观仍在准备：给出明确提示，避免「点了没反应」
+        if (uiState.isFigureLoading) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(0xE6281C38))
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(14.dp),
+                    strokeWidth = 2.dp,
+                    color = Color(0xFF00E5FF)
+                )
+                Text(
+                    text = "正在准备 ${uiState.activeModel?.name ?: "伙伴"} 的专属外观…",
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold
+                )
             }
         }
 

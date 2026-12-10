@@ -33,9 +33,12 @@ fun Character3DRenderer(
     onCalibrationTap: (Float, Float) -> Unit = { _, _ -> },
     remoteFigures: List<RemoteFigureSpec> = emptyList(),
     showGuideHints: Boolean = true,
-    showDirectionHint: Boolean = true
+    showDirectionHint: Boolean = true,
+    /** 本机手办资产安装完成（切换人格后收起准备中提示） */
+    onFigureReady: () -> Unit = {}
 ) {
     ARCoreOverlay(
+        onFigureReady = onFigureReady,
         trackingStatus = trackingStatus,
         spatialAnchor = spatialAnchor,
         visualState = visualState,

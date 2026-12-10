@@ -82,6 +82,8 @@ fun ARCoreOverlay(
     showGuideHints: Boolean = true,
     /** 是否显示出画方位提示（屏幕中央的方向箭头与信息胶囊） */
     showDirectionHint: Boolean = true,
+    /** 本机手办资产安装完成（切换人格后用它收起准备中提示） */
+    onFigureReady: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val infiniteTransition = rememberInfiniteTransition(label = "arPulse")
@@ -360,6 +362,7 @@ fun ARCoreOverlay(
         // 2. 唯一 3D 渲染管线：Filament 真实 PBR 手办
         if (spatialAnchor.isAnchored) {
             FilamentFigureView(
+                onModelReady = onFigureReady,
                 frameState = FigureFrameState(
                     anchored = true,
                     screenX = spatialAnchor.screenX,
