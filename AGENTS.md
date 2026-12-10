@@ -55,7 +55,7 @@
 - 重任务（全量构建、打包、全量测试、E2E、Docker 镜像构建）由 GitHub Actions 执行，不在本地执行。
 - 本地秒级验证命令（只跑受影响包/文件，全量由 CI）：
   - 后端单元测试：`cd server && go test -v ./internal/space/...`（按改动范围替换包路径；全量 `go test -race -v ./...` 由 CI 的 `test-server` 执行）
-  - Go 格式与静态检查：`gofmt -l server/`（有输出即需 `gofmt -w`）与 `cd server && go vet ./...`；CI 只跑 `go test -race -v ./...`，**未配置 gofmt/go vet 门禁**，本地必须执行
+  - Go 格式与静态检查：`gofmt -l server/`（有输出即需 `gofmt -w`）与 `cd server && go vet ./...`；CI 已包含 gofmt 与 go vet 门禁（失败即红），本地仍应在提交前秒级执行一遍以便快速定位
   - 文档/skill 规范：`~/.agents/bin/skill-lint --all`（只校验 skill 与 AGENTS.md，不替代 gofmt/go vet；必须 ERROR=0）
 
 ## 设备选择与走查证据（真机优先）
