@@ -34,17 +34,7 @@ type spaceCalibrateWire struct {
 // newSpaceTestServer 用独立 Hub 搭建 HTTP/WS 测试服务器，测试结束后恢复全局实例。
 func newSpaceTestServer(t *testing.T) *httptest.Server {
 	t.Helper()
-	router := setupTestRouter()
-	hub := space.NewHub(space.Config{EmptyRoomTTL: time.Minute, SweepInterval: time.Hour})
-	original := space.DefaultHub
-	space.DefaultHub = hub
-	t.Cleanup(func() {
-		space.DefaultHub = original
-		hub.Close()
-	})
-	server := httptest.NewServer(router)
-	t.Cleanup(server.Close)
-	return server
+	return newSpaceTestServerWithClock(t, nil)
 }
 
 func spacePostJSON(t *testing.T, baseURL, path string, payload any, out any) int {
