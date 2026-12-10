@@ -83,6 +83,7 @@ fun PersonaMainScreen(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     var isUiVisible by remember { mutableStateOf(true) } // 沉浸陪伴模式开关
+    var actionDrawerOpen by remember { mutableStateOf(false) } // 动作/互动抽屉展开时收起对白气泡
     var isShutterFlashing by remember { mutableStateOf(false) } // 快门白闪效果
     var snapshotToastText by remember { mutableStateOf<String?>(null) }
     val shortPartnerName = remember(uiState.activeModel, uiState.personaStatus) {
@@ -648,16 +649,23 @@ fun PersonaMainScreen(
                 .fillMaxWidth()
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                ChatOverlay(
-                    messages = uiState.messages,
-                    displayMode = uiState.bubbleDisplayMode,
-                    isSpeaking = uiState.isSpeaking,
-                    partnerName = uiState.visualState.name.ifBlank { "星野 Hoshino" },
-                    partnerColorHex = uiState.visualState.model?.previewColorHex ?: "#FF5277",
-                    currentEmotion = uiState.visualState.emotion,
-                    streamingText = uiState.streamingText,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                // 动作抽屉本身占半屏高，展开时收起对白气泡，避免文字被压住
+                AnimatedVisibility(
+                    visible = !actionDrawerOpen,
+                    enter = fadeIn(),
+                    exit = fadeOut()
+                ) {
+                    ChatOverlay(
+                        messages = uiState.messages,
+                        displayMode = uiState.bubbleDisplayMode,
+                        isSpeaking = uiState.isSpeaking,
+                        partnerName = uiState.visualState.name.ifBlank { "星野 Hoshino" },
+                        partnerColorHex = uiState.visualState.model?.previewColorHex ?: "#FF5277",
+                        currentEmotion = uiState.visualState.emotion,
+                        streamingText = uiState.streamingText,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
 
                 VoiceInputBar(
                     voiceMode = uiState.voiceMode,
@@ -672,6 +680,7 @@ fun PersonaMainScreen(
                     onStopHoldVoice = { viewModel.stopHoldRecording() },
                     onTouchPart = { part -> viewModel.onTouchPart(part) },
                     onPreviewAction = { action -> viewModel.previewAction(action) },
+                    onInteractSheetChange = { open -> actionDrawerOpen = open },
                     modifier = Modifier.fillMaxWidth()
                 )
             }

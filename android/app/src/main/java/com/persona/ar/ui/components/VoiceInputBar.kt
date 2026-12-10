@@ -62,10 +62,15 @@ fun VoiceInputBar(
     onStopHoldVoice: () -> Unit,
     onTouchPart: (TouchPart) -> Unit,
     onPreviewAction: (ActionType) -> Unit = {},
+    /** 动作/互动抽屉展开状态变化（主界面据此收起对白气泡，避免被抽屉压住） */
+    onInteractSheetChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showTextInput by remember { mutableStateOf(false) }
     var showInteractSheet by remember { mutableStateOf(false) }
+
+    // 抽屉开合统一上报，主界面据此临时收起对白气泡（抽屉高度会压住气泡下半部分）
+    LaunchedEffect(showInteractSheet) { onInteractSheetChange(showInteractSheet) }
     var inputText by remember { mutableStateOf("") }
 
     val borderColor = Color(0xFF281C38) // 饱满二游深紫黑轮廓
