@@ -2,6 +2,8 @@ package api
 
 import (
 	"net/http"
+	"runtime"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -15,6 +17,12 @@ import (
 // ServerVersion 可在构建阶段通过 -ldflags "-X .../api.ServerVersion=v2.1.0" 注入
 var ServerVersion = "2.1.0-dev"
 
+// BuildCommit 构建阶段注入的提交号（未注入时为 dev），用于核对线上跑的到底是哪次提交
+var BuildCommit = "dev"
+
+// serviceStartedAt 进程启动时刻，用于健康探针上报运行时长
+var serviceStartedAt = time.Now()
+
 func RegisterRoutes(r *gin.Engine) {
 	// 健康检查探针
 	r.GET("/healthz", func(c *gin.Context) {
@@ -23,12 +31,15 @@ func RegisterRoutes(r *gin.Engine) {
 			llmMode = "heuristic"
 		}
 		c.JSON(http.StatusOK, gin.H{
-			"status":       "healthy",
-			"service":      "persona-ar-brain-go",
-			"version":      ServerVersion,
-			"llm_mode":     llmMode,
-			"tts_provider": tts.DefaultSynthesizer.Provider(),
-			"asr_provider": asr.DefaultManager.GetConfig().Provider,
+			"status":         "healthy",
+			"service":        "persona-ar-brain-go",
+			"version":        ServerVersion,
+			"build_commit":   BuildCommit,
+			"go_version":     runtime.Version(),
+			"uptime_seconds": int64(time.Since(serviceStartedAt).Seconds()),
+			"llm_mode":       llmMode,
+			"tts_provider":   tts.DefaultSynthesizer.Provider(),
+			"asr_provider":   asr.DefaultManager.GetConfig().Provider,
 		})
 	})
 

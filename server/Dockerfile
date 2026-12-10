@@ -13,7 +13,8 @@ RUN go mod download
 # 拷贝源码并编译静态可执行二进制
 COPY . .
 ARG APP_VERSION=2.1.0-dev
-RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w -X github.com/ShanWuYinShe/persona_ar/server/internal/api.ServerVersion=${APP_VERSION}" -o /build/persona-server ./cmd/server
+ARG APP_COMMIT=dev
+RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w -X github.com/ShanWuYinShe/persona_ar/server/internal/api.ServerVersion=${APP_VERSION} -X github.com/ShanWuYinShe/persona_ar/server/internal/api.BuildCommit=${APP_COMMIT}" -o /build/persona-server ./cmd/server
 
 # 阶段 2: 极简生产运行镜像
 FROM alpine:3.20

@@ -336,6 +336,16 @@ func TestHealthzMetadataAndRealStatusMemories(t *testing.T) {
 	if health["llm_mode"] == nil || health["tts_provider"] == nil || health["version"] == nil {
 		t.Errorf("expected healthz metadata fields, got: %+v", health)
 	}
+	// 部署核对字段：构建提交、Go 版本与运行时长必须一并上报
+	if commit, ok := health["build_commit"].(string); !ok || commit == "" {
+		t.Errorf("expected build_commit, got: %+v", health["build_commit"])
+	}
+	if goVer, ok := health["go_version"].(string); !ok || !strings.HasPrefix(goVer, "go") {
+		t.Errorf("expected go_version like go1.x, got: %+v", health["go_version"])
+	}
+	if up, ok := health["uptime_seconds"].(float64); !ok || up < 0 {
+		t.Errorf("expected uptime_seconds >= 0, got: %+v", health["uptime_seconds"])
+	}
 
 	wStatus := httptest.NewRecorder()
 	reqStatus, _ := http.NewRequest("GET", "/api/v1/persona/status?user_id="+uid, nil)

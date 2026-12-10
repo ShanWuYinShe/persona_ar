@@ -56,7 +56,7 @@ jobs:
 
       - name: Build server Docker image
         run: |
-          docker build -t persona-ar-server:test ./server
+          docker build -t persona-ar-server:test --build-arg APP_VERSION=${GITHUB_SHA::7} --build-arg APP_COMMIT=${GITHUB_SHA} ./server
 
   build-android:
     name: Android Build Validation
