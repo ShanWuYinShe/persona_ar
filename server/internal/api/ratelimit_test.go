@@ -156,19 +156,31 @@ func TestRateLimitExemptsHealthzAndWebSocketUpgrade(t *testing.T) {
 	}
 }
 
+// fillRateLimitBuckets 以假时钟当前时刻为 n 个互不相同的 IP 各建一个桶（每 IP 一次 take 调用的内部填充，不走 HTTP），并返回首个填充 IP 供后续复用。
+func fillRateLimitBuckets(t *testing.T, rl *rateLimiter, n int) string {
+	t.Helper()
+	now := rl.now()
+	first := ""
+	for i := 0; i < n; i++ {
+		ip := fmt.Sprintf("203.0.%d.%d", i/256, i%256)
+		if i == 0 {
+			first = ip
+		}
+		if ok, _ := rl.take(ip, now); !ok {
+			t.Fatalf("填充第 %d 个桶（ip=%s）应成功，实际被拒", i+1, ip)
+		}
+	}
+	return first
+}
+
 func TestRateLimitCleanupIdleBuckets(t *testing.T) {
 	rl, advance := newFakeClockRateLimiter(RateLimitConfig{RequestsPerSecond: 1000, Burst: 1000})
 	r := newRateLimitTestRouter(rl)
 
-	// 造 5000 个不同 IP 的桶（超过 4096 上限触发线）
-	for i := 0; i < 5000; i++ {
-		ip := fmt.Sprintf("10.0.%d.%d:1000", i/256, i%256)
-		if w := doRateLimitRequest(r, "/api/v1/ping", ip, nil); w.Code != http.StatusOK {
-			t.Fatalf("第 %d 个 IP 请求应 200，实际 %d", i+1, w.Code)
-		}
-	}
-	if got := rl.bucketCount(); got != 5000 {
-		t.Fatalf("清理前应有 5000 个桶，实际 %d", got)
+	// 直接调用内部 take 造满 maxRateLimitBuckets 个新鲜桶（不走 HTTP，避免起大量请求）
+	fillRateLimitBuckets(t, rl, maxRateLimitBuckets)
+	if got := rl.bucketCount(); got != maxRateLimitBuckets {
+		t.Fatalf("清理前应有 %d 个桶，实际 %d", maxRateLimitBuckets, got)
 	}
 
 	// 快进超过空闲 TTL 后再来一个新 IP：触发清理，过期桶应全部移除，只剩新桶
@@ -178,6 +190,48 @@ func TestRateLimitCleanupIdleBuckets(t *testing.T) {
 	}
 	if got := rl.bucketCount(); got != 1 {
 		t.Fatalf("空闲桶清理后应只剩 1 个新桶，实际 %d", got)
+	}
+}
+
+func TestRateLimitHardCapRejectsNewIP(t *testing.T) {
+	rl, advance := newFakeClockRateLimiter(RateLimitConfig{RequestsPerSecond: 1, Burst: 1})
+	r := newRateLimitTestRouter(rl)
+
+	// 造满硬容量的新鲜桶（每 IP 一次请求、都在活跃期，cleanup 一个也删不掉）
+	existingIP := fillRateLimitBuckets(t, rl, maxRateLimitBuckets)
+	if got := rl.bucketCount(); got != maxRateLimitBuckets {
+		t.Fatalf("填充后应有 %d 个桶，实际 %d", maxRateLimitBuckets, got)
+	}
+
+	// 新 IP 被拒：直接 take 返回 false 与 1 秒等待时长，且不为其建桶、桶数不超容量
+	ok, retryAfter := rl.take("198.51.100.99", rl.now())
+	if ok {
+		t.Fatalf("桶打满时新 IP 应被拒（false），实际放行")
+	}
+	if retryAfter != time.Second {
+		t.Fatalf("桶打满时新 IP 等待时长应为 1s，实际 %v", retryAfter)
+	}
+	if got := rl.bucketCount(); got != maxRateLimitBuckets {
+		t.Fatalf("拒绝新 IP 后桶数应仍为 %d（不超容量、不为其建桶），实际 %d", maxRateLimitBuckets, got)
+	}
+	// HTTP 层同样回 429
+	if w := doRateLimitRequest(r, "/api/v1/ping", "198.51.100.99:1000", nil); w.Code != http.StatusTooManyRequests {
+		t.Fatalf("桶打满时新 IP 走 HTTP 应 429，实际 %d：%s", w.Code, w.Body.String())
+	}
+
+	// 已存在的 IP 在容量打满后仍正常限流、不被误伤：快进 1 秒补满令牌（rps=1、burst=1）后应放行
+	advance(time.Second)
+	if w := doRateLimitRequest(r, "/api/v1/ping", existingIP+":1000", nil); w.Code != http.StatusOK {
+		t.Fatalf("容量打满后已有 IP 补令牌后应 200，实际 %d：%s", w.Code, w.Body.String())
+	}
+
+	// 推进超过空闲 TTL 后再来新 IP：cleanup 生效清除过期桶，新 IP 可以建桶并放行
+	advance(11 * time.Minute)
+	if w := doRateLimitRequest(r, "/api/v1/ping", "192.168.0.1:1000", nil); w.Code != http.StatusOK {
+		t.Fatalf("空闲桶清理后新 IP 应 200，实际 %d：%s", w.Code, w.Body.String())
+	}
+	if got := rl.bucketCount(); got != 1 {
+		t.Fatalf("空闲桶全部清理后应只剩 1 个新桶，实际 %d", got)
 	}
 }
 
