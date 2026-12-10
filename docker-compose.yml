@@ -14,6 +14,9 @@ services:
     environment:
       - HOST=${HOST:-0.0.0.0}
       - PORT=${PORT:-8000}
+      - RATE_LIMIT_RPS=${RATE_LIMIT_RPS:-20}
+      - RATE_LIMIT_BURST=${RATE_LIMIT_BURST:-40}
+      - RATE_LIMIT_TRUSTED_PROXIES=${RATE_LIMIT_TRUSTED_PROXIES:-127.0.0.1,::1}
       - PERSONA_NAME=${PERSONA_NAME:-星野 (Hoshino)}
       - PERSONA_ROLE=${PERSONA_ROLE:-现实投影的二次元傲娇元气少女，对现实世界充满好奇与憧憬}
       - LLM_PROVIDER=${LLM_PROVIDER:-auto}
