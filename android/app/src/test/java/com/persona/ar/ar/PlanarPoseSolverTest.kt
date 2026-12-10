@@ -194,6 +194,98 @@ class PlanarPoseSolverTest {
         assertEquals(start[2], returned[2], 1e-4f)
     }
 
+    /**
+     * 整条轨迹的噪声基线：沿 30 步圆弧走一圈，每步观测叠加 2px 高斯噪声，
+     * 先验用上一步解算结果（模拟真实管线），要求单步误差不超标、走到终点不累积漂移。
+     */
+    @Test
+    fun `noisy trajectory keeps per-step error bounded without drift`() {
+        val landmarks = makeLandmarks()
+        val count = landmarks.size / 3
+        val center = floatArrayOf(0f, 0.02f, 0f)
+        val radius = 0.55f
+        val height = 0.36f
+        val steps = 30
+        val sigma = 2f / 1080f
+
+        fun poseAt(step: Int): Pair<FloatArray, Basis> {
+            val t = step.toFloat() / steps
+            val angle = Math.toRadians((-55.0 + 110.0 * t)).toFloat()
+            val cam = floatArrayOf(
+                center[0] + radius * sin(angle),
+                height,
+                center[2] + radius * cos(angle)
+            )
+            return cam to lookAtBasis(cam, center)
+        }
+
+        val rnd = java.util.Random(20261210L)
+        fun solveAt(step: Int, prior: FloatArray): Pair<FloatArray, Float> {
+            val (cam, basis) = poseAt(step)
+            val visibleLandmarks = ArrayList<Float>(count * 3)
+            val visibleObsX = ArrayList<Float>(count)
+            val visibleObsY = ArrayList<Float>(count)
+            val screen = FloatArray(3)
+            for (i in 0 until count) {
+                val ok = SpatialMath3D.projectWorldToScreen(
+                    landmarks[i * 3], landmarks[i * 3 + 1], landmarks[i * 3 + 2],
+                    cam[0], cam[1], cam[2], basis.right, basis.up, basis.forward, fov, aspect, screen
+                )
+                if (!ok) continue
+                visibleLandmarks.add(landmarks[i * 3])
+                visibleLandmarks.add(landmarks[i * 3 + 1])
+                visibleLandmarks.add(landmarks[i * 3 + 2])
+                visibleObsX.add(screen[0] + (rnd.nextGaussian() * sigma).toFloat())
+                visibleObsY.add(screen[1] + (rnd.nextGaussian() * sigma).toFloat())
+            }
+            val n = visibleObsX.size
+            assertTrue(n >= 6)
+            val result = PlanarPoseSolver.solveCameraPosition(
+                fov, aspect, basis.right, basis.up, basis.forward,
+                visibleLandmarks.toFloatArray(), n,
+                visibleObsX.toFloatArray(), visibleObsY.toFloatArray(),
+                prior[0], prior[1], prior[2]
+            )
+            assertTrue("step=$step 噪声下解算不应失败", result.valid)
+            val pos = floatArrayOf(result.cameraX, result.cameraY, result.cameraZ)
+            val err = sqrt(
+                (pos[0] - cam[0]) * (pos[0] - cam[0]) +
+                    (pos[1] - cam[1]) * (pos[1] - cam[1]) +
+                    (pos[2] - cam[2]) * (pos[2] - cam[2])
+            )
+            return pos to err
+        }
+
+        var prior = poseAt(0).first
+        var worst = 0f
+        for (step in 0..steps) {
+            val (pos, err) = solveAt(step, prior)
+            prior = pos
+            worst = maxOf(worst, err)
+        }
+        val (endPos, endErr) = solveAt(0, prior)
+        val endCam = poseAt(0).first
+        val drift = sqrt(
+            (endPos[0] - endCam[0]) * (endPos[0] - endCam[0]) +
+                (endPos[1] - endCam[1]) * (endPos[1] - endCam[1]) +
+                (endPos[2] - endCam[2]) * (endPos[2] - endCam[2])
+        )
+        // 对照：用真值当先验重解起点，区分「噪声本身」与「先验漂移带偏」
+        val (truthPriorPos) = solveAt(0, endCam)
+        val truthDrift = sqrt(
+            (truthPriorPos[0] - endCam[0]) * (truthPriorPos[0] - endCam[0]) +
+                (truthPriorPos[1] - endCam[1]) * (truthPriorPos[1] - endCam[1]) +
+                (truthPriorPos[2] - endCam[2]) * (truthPriorPos[2] - endCam[2])
+        )
+        println("[trajectory-baseline] 单步最坏误差 = ${String.format("%.1f", worst * 100)} cm；漂移先验回解误差 = ${String.format("%.1f", drift * 100)} cm；真值先验回解误差 = ${String.format("%.1f", truthDrift * 100)} cm")
+        // 实测（2px 噪声，先验链式传递）：单步 0.4cm、绕回起点 0.1cm、真值先验 0.2cm。
+        // 阈值留 ~3 倍余量；先验自适应权重之前绕回起点是 4.4cm，这条断言用于防止回退。
+        assertTrue("单步最坏误差 ${String.format("%.1f", worst * 100)}cm 应 ≤ 1.5cm", worst <= 0.015f)
+        assertTrue("绕一圈回到起点误差 ${String.format("%.1f", drift * 100)}cm 应 ≤ 0.5cm（无累积漂移）", drift <= 0.005f)
+        assertTrue("真值先验回解误差 ${String.format("%.1f", truthDrift * 100)}cm 应 ≤ 0.5cm", truthDrift <= 0.005f)
+        assertTrue("终点单步误差 ${String.format("%.1f", endErr * 100)}cm 应 ≤ 1.5cm", endErr <= 0.015f)
+    }
+
     @Test
     fun `rejects insufficient landmarks`() {
         val result = PlanarPoseSolver.solveCameraPosition(
