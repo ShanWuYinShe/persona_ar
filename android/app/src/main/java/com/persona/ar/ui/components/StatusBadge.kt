@@ -138,9 +138,9 @@ fun StatusBadge(
 
                     Spacer(modifier = Modifier.width(4.dp))
 
-                    // 角色名与等级称号
+                    // 角色名（等级移到下方经验条行，小屏 + 大字体下不再把名字挤成省略号）
                     Text(
-                        text = "$displayName · Lv.$bondLevel",
+                        text = displayName,
                         color = borderColor,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Black,
@@ -197,8 +197,17 @@ fun StatusBadge(
                 // 萌系羁绊经验条 + 在线状态指示点
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.widthIn(min = 96.dp, max = 122.dp)
+                    modifier = Modifier.widthIn(min = 108.dp, max = 138.dp)
                 ) {
+                    Text(
+                        text = "Lv.$bondLevel",
+                        fontSize = 8.5.sp,
+                        color = borderColor.copy(alpha = 0.75f),
+                        fontWeight = FontWeight.Black,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
                     Box(
                         modifier = Modifier
                             .size(6.dp)
