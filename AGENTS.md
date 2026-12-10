@@ -31,7 +31,7 @@
 - **拖拽移动模型（交互跟手）**（`ar/HuaweiAREngineSession.kt`、`ar/UniversalSensorSurfaceTracker.kt`、`ar/ARCoreOverlay.kt`）：
   - 华为通道 `HuaweiAREngineSession.dragTo()` 必须在事件内立即把新世界坐标写回 `_spatialAnchor`，不得只写 `dragWorld` 等下一帧相机回调 → 等待回调最多 33ms，手感为「拖不动/有阻尼」；通用通道 `UniversalSensorSurfaceTracker.dragTo()` 在同一调用内同步更新世界锚点与 `_spatialAnchor`
   - 两条通道拖拽必须带抓取偏移：`beginDrag()` 记录按下点对应落点与模型当前位置之差（`dragGrabOffsetX/Z`），`dragTo()` 持续加上该偏移，不得把模型脚底直接放到手指射线上 → 保证抓哪跟哪
-  - 起拖判定不得引入额外平滑/插值；`ARCoreOverlay` 的拖动阈值为 `touchSlop * 0.6f`（小于系统阈值，减少小位移死区），调整该值必须有真机手感依据
+  - 起拖判定不得引入额外平滑/插值：只有长按（`MODEL_LONG_PRESS_MS = 400ms`）成立后才进入拖动，轻点与快速滑动都不移动模型；长按成立后移动 1:1 跟手、无阈值。调整长按时长必须有真机手感依据。
 
 ## 共享物理空间（Space）
 - 服务端位于 `server/internal/space`，路由前缀 `/api/v1/space`：创建/加入/离开房间、两点评分校准、位姿 WS 广播（10Hz 节流）与成员互动转发；房间数据为内存态，空房 TTL 回收。

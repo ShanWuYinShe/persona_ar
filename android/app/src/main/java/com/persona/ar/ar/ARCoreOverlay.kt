@@ -33,7 +33,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -51,6 +53,10 @@ import com.persona.ar.ui.components.SpatialDirectionIndicator
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlinx.coroutines.withTimeoutOrNull
+
+// 模型长按拖动触发时长：手指基本不动地按满此时长才进入拖动，避免与轻点互动冲突
+private const val MODEL_LONG_PRESS_MS = 400L
 
 /**
  * 纯 3D 实景 AR 交互与渲染层：
@@ -82,6 +88,8 @@ fun ARCoreOverlay(
     showGuideHints: Boolean = true,
     /** 是否显示出画方位提示（屏幕中央的方向箭头与信息胶囊） */
     showDirectionHint: Boolean = true,
+    /** 长按模型进入拖动时是否给出触感反馈（设置中可调，关闭时静默进入拖动） */
+    longPressHaptic: Boolean = true,
     /** 本机手办资产安装完成（切换人格后用它收起准备中提示） */
     onFigureReady: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -123,6 +131,8 @@ fun ARCoreOverlay(
     val latestOnRemoteAvatarTap by rememberUpdatedState(onRemoteAvatarTap)
     val latestCalibrationMode by rememberUpdatedState(calibrationMode)
     val latestOnCalibrationTap by rememberUpdatedState(onCalibrationTap)
+    val latestHapticFeedback by rememberUpdatedState(LocalHapticFeedback.current)
+    val latestLongPressHaptic by rememberUpdatedState(longPressHaptic)
 
     val activeModel = visualState.model
     val modelAssetPath = activeModel?.modelAsset?.ifBlank { "models/hoshino/figure.glb" }
@@ -140,6 +150,9 @@ fun ARCoreOverlay(
                     var lastSinglePos = downPos
                     var isTransforming = false
                     var isDraggingModel = false
+                    var longPressTriggered = false
+                    var longPressCancelled = false
+                    var pressedCount = 1
                     var hadMultiTouch = false
                     // 一次手势只锁定一种变换意图：未判定前累积观察，判定后只把对应分量交给上层
                     var transformIntent = TransformIntent.NONE
@@ -149,8 +162,36 @@ fun ARCoreOverlay(
                     val w = size.width.toFloat().coerceAtLeast(1f)
                     val h = size.height.toFloat().coerceAtLeast(1f)
 
-                    do {
-                        val event = awaitPointerEvent()
+                    while (true) {
+                        // 长按等待：仅一根手指、已锚定、非校准模式且尚未触发/取消时，带剩余时长超时等待下一个指针事件；
+                        // 超时说明手指在此期间基本不动，长按成立。等待期间的移动事件若位移超过 touchSlop 将在下方取消长按。
+                        val shouldWaitForLongPress = pressedCount == 1 &&
+                            !longPressTriggered &&
+                            !longPressCancelled &&
+                            !isTransforming &&
+                            !hadMultiTouch &&
+                            latestIsAnchored &&
+                            !latestCalibrationMode
+                        val event = if (shouldWaitForLongPress) {
+                            val remainingMs = MODEL_LONG_PRESS_MS - (System.currentTimeMillis() - downTime)
+                            if (remainingMs <= 0L) {
+                                null
+                            } else {
+                                withTimeoutOrNull(remainingMs) { awaitPointerEvent() }
+                            }
+                        } else {
+                            awaitPointerEvent()
+                        }
+                        if (event == null) {
+                            // 超时返回 null：长按成立，开启「长按震动反馈」才给出触感，随后进入拖动；继续循环，此后直接 awaitPointerEvent() 不再带超时
+                            if (latestLongPressHaptic) {
+                                latestHapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                            }
+                            latestOnDragStart((downPos.x / w).coerceIn(0f, 1f), (downPos.y / h).coerceIn(0f, 1f))
+                            isDraggingModel = true
+                            longPressTriggered = true
+                            continue
+                        }
                         val pressed = event.changes.filter { it.pressed }
                         if (pressed.size >= 2) {
                             hadMultiTouch = true
@@ -198,21 +239,22 @@ fun ARCoreOverlay(
                             val change = pressed.first()
                             lastSinglePos = change.position
                             if (latestIsAnchored && !latestCalibrationMode) {
-                                val dist = (change.position - downPos).getDistance()
-                                // 拖拽启动阈值比系统 touchSlop 更小（0.6x）：小位移时先有一段「拖不动」的死区，
-                                // 手感上就是阻尼/迟钝；模型位置按手指绝对坐标算，起拖瞬间不会丢位移。
-                                if (!isDraggingModel && dist > touchSlop * 0.6f) {
-                                    isDraggingModel = true
-                                    latestOnDragStart((downPos.x / w).coerceIn(0f, 1f), (downPos.y / h).coerceIn(0f, 1f))
+                                if (isDraggingModel) {
+                                    // 长按触发后无死区：任何移动都 1:1 跟手交给上层
                                     latestOnDragTo((change.position.x / w).coerceIn(0f, 1f), (change.position.y / h).coerceIn(0f, 1f))
                                     change.consume()
-                                } else if (isDraggingModel) {
-                                    latestOnDragTo((change.position.x / w).coerceIn(0f, 1f), (change.position.y / h).coerceIn(0f, 1f))
-                                    change.consume()
+                                } else if (!longPressTriggered) {
+                                    // 长按判定前位移超过系统 touchSlop：取消长按等待（直接滑动不拖模型），也不开始拖拽
+                                    val dist = (change.position - downPos).getDistance()
+                                    if (dist > touchSlop) {
+                                        longPressCancelled = true
+                                    }
                                 }
                             }
                         }
-                    } while (event.changes.any { it.pressed })
+                        pressedCount = pressed.size
+                        if (event.changes.none { it.pressed }) break
+                    }
 
                     if (isDraggingModel) {
                         latestOnDragEnd()

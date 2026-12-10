@@ -34,6 +34,7 @@ fun Character3DRenderer(
     remoteFigures: List<RemoteFigureSpec> = emptyList(),
     showGuideHints: Boolean = true,
     showDirectionHint: Boolean = true,
+    longPressHaptic: Boolean = true,
     /** 本机手办资产安装完成（切换人格后收起准备中提示） */
     onFigureReady: () -> Unit = {}
 ) {
@@ -57,6 +58,7 @@ fun Character3DRenderer(
         remoteFigures = remoteFigures,
         showGuideHints = showGuideHints,
         showDirectionHint = showDirectionHint,
+        longPressHaptic = longPressHaptic,
         modifier = modifier
     )
 }

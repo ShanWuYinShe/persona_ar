@@ -257,6 +257,7 @@ fun PersonaMainScreen(
                 remoteFigures = remoteFigures,
                 showGuideHints = uiState.showGuideHints && isUiVisible,
                 showDirectionHint = uiState.showDirectionHint && isUiVisible,
+                longPressHaptic = uiState.longPressHaptic,
                 modifier = Modifier.fillMaxSize()
             )
             // 2.2 附近替身名牌层：在 3D 手办层之上、HUD 之下，只有名牌自身接收点击
@@ -709,7 +710,7 @@ fun PersonaMainScreen(
             }
         }
 
-        // 首次使用引导：只出现一次，说明「扫平面 → 轻触召唤 → 拖动/旋转」三步
+        // 首次使用引导：只出现一次，说明「扫平面 → 轻触召唤 → 长按拖动/旋转」三步
         if (isUiVisible && !uiState.onboardingDone) {
             Column(
                 modifier = Modifier
@@ -729,7 +730,7 @@ fun PersonaMainScreen(
                     fontWeight = FontWeight.Black
                 )
                 Text(
-                    text = "① 手机对着桌面慢慢平移，等锚点环出现\n② 轻触画面召唤伙伴\n③ 单指拖动移动，双指旋转 / 缩放",
+                    text = "① 手机对着桌面慢慢平移，等锚点环出现\n② 轻触画面召唤伙伴\n③ 长按伙伴进入调整，再拖动移动；双指旋转 / 缩放",
                     color = Color(0xFF6B587B),
                     fontSize = 11.sp,
                     lineHeight = 17.sp
@@ -1033,6 +1034,7 @@ fun PersonaMainScreen(
                 currentShowDirectionHint = uiState.showDirectionHint,
                 currentShowGuideHints = uiState.showGuideHints,
                 currentShowNearbyTags = uiState.showNearbyTags,
+                currentLongPressHaptic = uiState.longPressHaptic,
                 currentServerUrl = uiState.serverBaseUrl,
                 isServerReachable = uiState.isServerReachable,
                 isServerProbing = uiState.isServerProbing,
@@ -1053,6 +1055,7 @@ fun PersonaMainScreen(
                 onToggleDirectionHint = { enabled -> viewModel.setShowDirectionHint(enabled) },
                 onToggleGuideHints = { enabled -> viewModel.setShowGuideHints(enabled) },
                 onToggleNearbyTags = { enabled -> viewModel.setShowNearbyTags(enabled) },
+                onToggleLongPressHaptic = { enabled -> viewModel.setLongPressHaptic(enabled) },
                 onUpdateServerUrl = { url -> viewModel.updateServerUrl(url) },
                 onTestServerConnection = { url, lp, lbu, lk, lm ->
                     viewModel.testServerConnection(url, lp, lbu, lk, lm)
