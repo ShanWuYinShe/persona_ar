@@ -223,6 +223,22 @@ func (m *MemoryManager) ExtractPreferenceFromDialogue(userID, personaID, message
 	return nil
 }
 
+// sortMemoriesByPriority 按 importance 降序、timestamp 降序排序；
+// 同分同秒时按 ID 升序，避免客户端展示顺序抖动。
+// 第三键 ID 给出全序：importance 与 timestamp 相同（同一秒内多次写入很常见）时，
+// 结果不再依赖输入顺序与排序算法内部路径，相同输入恒得相同次序。
+func sortMemoriesByPriority(items []model.MemoryItem) {
+	sort.SliceStable(items, func(i, j int) bool {
+		if items[i].Importance != items[j].Importance {
+			return items[i].Importance > items[j].Importance
+		}
+		if items[i].Timestamp != items[j].Timestamp {
+			return items[i].Timestamp > items[j].Timestamp
+		}
+		return items[i].ID < items[j].ID
+	})
+}
+
 func (m *MemoryManager) GetMemories(userID, personaID string, limit int) []model.MemoryItem {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -235,13 +251,7 @@ func (m *MemoryManager) GetMemories(userID, personaID string, limit int) []model
 		}
 	}
 
-	// 按 importance 降序，再按 timestamp 降序
-	sort.Slice(filtered, func(i, j int) bool {
-		if filtered[i].Importance != filtered[j].Importance {
-			return filtered[i].Importance > filtered[j].Importance
-		}
-		return filtered[i].Timestamp > filtered[j].Timestamp
-	})
+	sortMemoriesByPriority(filtered)
 
 	if limit > 0 && len(filtered) > limit {
 		return filtered[:limit]
