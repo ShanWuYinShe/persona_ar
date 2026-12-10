@@ -148,6 +148,7 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
                 showDirectionHint = snapshot.showDirectionHint,
                 showGuideHints = snapshot.showGuideHints,
                 showNearbyTags = snapshot.showNearbyTags,
+                onboardingDone = snapshot.onboardingDone,
                 activeModel = restoredActive,
                 installedModels = modelManager.installedModels.value,
                 storeModels = modelManager.storeModels.value,
@@ -182,6 +183,7 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
                 showDirectionHint = state.showDirectionHint,
                 showGuideHints = state.showGuideHints,
                 showNearbyTags = state.showNearbyTags,
+                onboardingDone = state.onboardingDone,
                 activeModelId = state.activeModel?.id ?: modelManager.activeModel.value.id,
                 installedModelIds = modelManager.installedModels.value.map { it.id },
                 bondLevel = state.bondLevel,
@@ -1306,6 +1308,13 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
     /** 顶部 AR 状态引导胶囊开关（扫描/召唤/追踪丢失等提示）。 */
     fun setShowGuideHints(enabled: Boolean) {
         _uiState.update { it.copy(showGuideHints = enabled) }
+        persistCurrentSettings()
+    }
+
+    /** 首次使用引导：点「知道啦」后持久化完成标记，之后不再出现。 */
+    fun dismissOnboarding() {
+        if (_uiState.value.onboardingDone) return
+        _uiState.update { it.copy(onboardingDone = true) }
         persistCurrentSettings()
     }
 
