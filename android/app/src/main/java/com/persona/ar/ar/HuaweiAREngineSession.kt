@@ -56,6 +56,9 @@ class HuaweiAREngineSession(private val context: Context) {
     private var displayRotation = 0
     private var frameCount = 0L
     private val dragLastScreen = FloatArray(2)
+    /** 抓取偏移（世界 x/z）：按下点落点与模型当前位置之差，拖拽全程保持不变 */
+    private var dragGrabOffsetX = 0f
+    private var dragGrabOffsetZ = 0f
 
     private val _spatialAnchor = MutableStateFlow(
         ARSpatialAnchor(
@@ -163,23 +166,55 @@ class HuaweiAREngineSession(private val context: Context) {
         pendingPlacement = floatArrayOf(screenX.coerceIn(0f, 1f), screenY.coerceIn(0f, 1f))
     }
 
-    /** UI 线程调用：开始拖拽已放置的模型，锁定当前桌面平面高度。 */
-    fun beginDrag() {
+    /** UI 线程调用：开始拖拽已放置的模型，锁定当前桌面平面高度，并记录手指抓取点与模型的偏移。 */
+    fun beginDrag(screenX: Float = 0.5f, screenY: Float = 0.5f) {
         val current = _spatialAnchor.value
         if (anchor == null && !current.isAnchored) return
         dragActive = true
         dragPlaneY = if (anchor != null) current.worldAnchorY else current.cameraPosY - 0.45f
         dragWorld = floatArrayOf(current.worldAnchorX, current.worldAnchorY, current.worldAnchorZ)
+        // 抓取偏移：按下点对应的桌面落点与模型当前位置之差，后续每帧都加上它，
+        // 保证「抓哪跟哪」——手指相对模型的位置全程不变，而不是把脚底硬拽到指尖。
+        dragGrabOffsetX = 0f
+        dragGrabOffsetZ = 0f
+        val hit = FloatArray(3)
+        rayPlaneHit(screenX.coerceIn(0f, 1f), screenY.coerceIn(0f, 1f), hit)
+        dragGrabOffsetX = current.worldAnchorX - hit[0]
+        dragGrabOffsetZ = current.worldAnchorZ - hit[2]
     }
 
     /** UI 线程调用：拖拽跟手；用相机基与视线求交固定桌面平面，不依赖帧间尺度递推。 */
     fun dragTo(screenX: Float, screenY: Float) {
         if (!dragActive) return
+        val nx = screenX.coerceIn(0f, 1f)
+        val ny = screenY.coerceIn(0f, 1f)
+        val hit = FloatArray(3)
+        rayPlaneHit(nx, ny, hit)
+        val out = floatArrayOf(
+            hit[0] + dragGrabOffsetX,
+            dragPlaneY,
+            hit[2] + dragGrabOffsetZ
+        )
+        dragWorld = out
+        dragLastScreen[0] = nx
+        dragLastScreen[1] = ny
+        // 立即发布：不等下一帧相机回调（最多 33ms），否则快速/小幅拖动会有明显「拖不住」的阻尼感。
+        val current = _spatialAnchor.value
+        _spatialAnchor.value = current.copy(
+            isAnchored = true,
+            isDragging = true,
+            worldAnchorX = out[0],
+            worldAnchorY = out[1],
+            worldAnchorZ = out[2]
+        )
+    }
+
+    /** 屏幕归一化坐标 → 固定桌面平面落点（与 dragTo 同一套相机基与求交）。 */
+    private fun rayPlaneHit(nx: Float, ny: Float, out: FloatArray) {
         val s = _spatialAnchor.value
         val ray = FloatArray(3)
         SpatialMath3D.screenToWorldRay(
-            screenX.coerceIn(0f, 1f),
-            screenY.coerceIn(0f, 1f),
+            nx, ny,
             s.effectiveVerticalFovDegrees,
             s.cameraAspect,
             floatArrayOf(s.cameraRightX, s.cameraRightY, s.cameraRightZ),
@@ -187,14 +222,10 @@ class HuaweiAREngineSession(private val context: Context) {
             floatArrayOf(s.cameraForwardX, s.cameraForwardY, s.cameraForwardZ),
             ray
         )
-        val out = FloatArray(3)
         SpatialMath3D.intersectRayWithHorizontalPlane(
             s.cameraPosX, s.cameraPosY, s.cameraPosZ, ray, dragPlaneY,
             fallbackDistance = 0.9f, outPoint = out
         )
-        dragWorld = out
-        dragLastScreen[0] = screenX.coerceIn(0f, 1f)
-        dragLastScreen[1] = screenY.coerceIn(0f, 1f)
     }
 
     /** UI 线程调用：松手落锚，把桌面位置固定到 AR 会话，避免漂移。 */
