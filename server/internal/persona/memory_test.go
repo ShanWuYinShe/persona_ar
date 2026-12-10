@@ -2,6 +2,7 @@ package persona
 
 import (
 	"fmt"
+	"math/rand"
 	"os"
 	"path/filepath"
 	"strings"
@@ -432,5 +433,101 @@ func TestMemoryManager_ContextPromptFragment_LimitFour(t *testing.T) {
 		if strings.Contains(frag, mustNot) {
 			t.Fatalf("片段不应包含重要性最低的 %s, 实际 %q", mustNot, frag)
 		}
+	}
+}
+
+// TestSortMemoriesByPriority_Deterministic 直测三键排序：
+// importance 降序 → timestamp 降序 → ID 升序，并验证确定性——
+// 同一批条目以任意输入顺序多次调用，结果序列完全一致。
+// 覆盖同分同秒（importance/timestamp 相同、仅 ID 不同）场景，
+// 这正是同一秒内多次写入时的常见形态。
+func TestSortMemoriesByPriority_Deterministic(t *testing.T) {
+	// 输入故意乱序：mem_e/mem_d 为低分同秒组，mem_a/mem_c 为高分同秒组，
+	// mem_b 高分但 timestamp 更旧，应排在同秒组之后。
+	base := []model.MemoryItem{
+		{ID: "mem_e", Importance: 3, Timestamp: 999, Content: "e"},
+		{ID: "mem_b", Importance: 5, Timestamp: 200, Content: "b"},
+		{ID: "mem_c", Importance: 5, Timestamp: 300, Content: "c"},
+		{ID: "mem_d", Importance: 3, Timestamp: 999, Content: "d"},
+		{ID: "mem_a", Importance: 5, Timestamp: 300, Content: "a"},
+	}
+	wantIDs := []string{"mem_a", "mem_c", "mem_b", "mem_d", "mem_e"}
+
+	idsOf := func(items []model.MemoryItem) []string {
+		out := make([]string, 0, len(items))
+		for _, it := range items {
+			out = append(out, it.ID)
+		}
+		return out
+	}
+	copyOf := func(items []model.MemoryItem) []model.MemoryItem {
+		out := make([]model.MemoryItem, len(items))
+		copy(out, items)
+		return out
+	}
+
+	// 基线：逐项断言全序结果。
+	sorted := copyOf(base)
+	sortMemoriesByPriority(sorted)
+	if got := idsOf(sorted); fmt.Sprint(got) != fmt.Sprint(wantIDs) {
+		t.Fatalf("三键排序结果应为 %v, 实际 %v", wantIDs, got)
+	}
+	// 相邻元素逐对复核三键次序（双保险，避免仅靠期望序列掩盖比较器写反）。
+	for i := 0; i+1 < len(sorted); i++ {
+		a, b := sorted[i], sorted[i+1]
+		ordered := a.Importance > b.Importance ||
+			(a.Importance == b.Importance && a.Timestamp > b.Timestamp) ||
+			(a.Importance == b.Importance && a.Timestamp == b.Timestamp && a.ID < b.ID)
+		if !ordered {
+			t.Fatalf("相邻元素违反三键次序: [%d]=%+v 不应排在 [%d]=%+v 之前", i, a, i+1, b)
+		}
+	}
+
+	// 确定性：反转、旋转等固定打乱 + 固定种子洗牌多次，结果必须完全一致。
+	permutations := [][]model.MemoryItem{
+		{base[4], base[3], base[2], base[1], base[0]}, // 反转
+		{base[2], base[3], base[4], base[0], base[1]}, // 左旋 2
+		{base[1], base[0], base[4], base[3], base[2]}, // 两两交换
+	}
+	rng := rand.New(rand.NewSource(42))
+	for i := 0; i < 50; i++ {
+		shuffled := copyOf(base)
+		rng.Shuffle(len(shuffled), func(a, b int) { shuffled[a], shuffled[b] = shuffled[b], shuffled[a] })
+		permutations = append(permutations, shuffled)
+	}
+	for idx, perm := range permutations {
+		got := copyOf(perm)
+		sortMemoriesByPriority(got)
+		if ids := idsOf(got); fmt.Sprint(ids) != fmt.Sprint(wantIDs) {
+			t.Fatalf("第 %d 次打乱输入 (输入 %v) 排序结果应为 %v, 实际 %v", idx, idsOf(perm), wantIDs, ids)
+		}
+	}
+}
+
+// TestMemoryManager_PersistFailureDoesNotPanic 覆盖落盘失败分支：
+// storagePath 的父目录位置被普通文件占用时，os.MkdirAll 必然失败，
+// saveToDiskUnsafe 所有失败分支均为静默返回（不 panic、不打日志），
+// 内存态仍完整可用。构造阶段 loadOrInit 同样走该失败路径，一并断言。
+func TestMemoryManager_PersistFailureDoesNotPanic(t *testing.T) {
+	dir := t.TempDir()
+	blocker := filepath.Join(dir, "data")
+	if err := os.WriteFile(blocker, []byte("not a directory"), 0644); err != nil {
+		t.Fatalf("占位文件写入失败: %v", err)
+	}
+
+	// 构造不 panic（panic 会直接让本用例失败，此处无需 recover 断言）。
+	mgr := NewMemoryManager(filepath.Join(blocker, "memories.json"))
+	if mgr == nil {
+		t.Fatalf("落盘路径不可用时 NewMemoryManager 不应返回 nil")
+	}
+
+	item := mgr.AddMemory("u1", "hoshino", "落盘失败也要保留的记忆", MemoryCategoryUserFact, 4)
+	if item.ID == "" || item.Content != "落盘失败也要保留的记忆" {
+		t.Fatalf("落盘失败时 AddMemory 仍应返回条目, 实际 %+v", item)
+	}
+
+	got := mgr.GetMemories("u1", "hoshino", 0)
+	if len(got) != 1 || got[0].ID != item.ID || got[0].Content != item.Content {
+		t.Fatalf("落盘失败时内存态应仍可读到该条目, 实际 %+v", got)
 	}
 }
