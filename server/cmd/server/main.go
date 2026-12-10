@@ -21,6 +21,11 @@ func main() {
 
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
+	// 可信代理：只信环境变量声明的反代（默认仅本机回环），否则 X-Forwarded-For 可被伪造绕过 IP 限流。
+	if err := r.SetTrustedProxies(api.TrustedProxiesFromEnv()); err != nil {
+		log.Printf("可信代理配置无效，回退为不信任任何代理: %v", err)
+		_ = r.SetTrustedProxies(nil)
+	}
 	r.Use(gin.Recovery())
 	r.Use(gin.Logger())
 
