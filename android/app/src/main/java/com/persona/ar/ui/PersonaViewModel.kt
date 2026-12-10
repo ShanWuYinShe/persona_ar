@@ -1491,7 +1491,7 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
      */
     fun onDragStart(screenX: Float, screenY: Float) {
         if (isHuaweiEngineAvailable) {
-            huaweiSession?.beginDrag()
+            huaweiSession?.beginDrag(screenX, screenY)
             return
         }
         universalTracker.beginDrag(screenX, screenY)

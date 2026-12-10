@@ -199,7 +199,9 @@ fun ARCoreOverlay(
                             lastSinglePos = change.position
                             if (latestIsAnchored && !latestCalibrationMode) {
                                 val dist = (change.position - downPos).getDistance()
-                                if (!isDraggingModel && dist > touchSlop) {
+                                // 拖拽启动阈值比系统 touchSlop 更小（0.6x）：小位移时先有一段「拖不动」的死区，
+                                // 手感上就是阻尼/迟钝；模型位置按手指绝对坐标算，起拖瞬间不会丢位移。
+                                if (!isDraggingModel && dist > touchSlop * 0.6f) {
                                     isDraggingModel = true
                                     latestOnDragStart((downPos.x / w).coerceIn(0f, 1f), (downPos.y / h).coerceIn(0f, 1f))
                                     latestOnDragTo((change.position.x / w).coerceIn(0f, 1f), (change.position.y / h).coerceIn(0f, 1f))
