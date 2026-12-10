@@ -1,0 +1,349 @@
+package persona
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/ShanWuYinShe/persona_ar/server/internal/model"
+)
+
+// newTestMemoryManager 在 t.TempDir() 下新建一个干净的 MemoryManager，
+// 避免污染 DefaultMemoryManager 的真实存储文件。
+func newTestMemoryManager(t *testing.T) (*MemoryManager, string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "memories.json")
+	return NewMemoryManager(path), path
+}
+
+func memoryContents(items []model.MemoryItem) []string {
+	out := make([]string, 0, len(items))
+	for _, it := range items {
+		out = append(out, it.Content)
+	}
+	return out
+}
+
+func containsContent(contents []string, want string) bool {
+	for _, c := range contents {
+		if c == want {
+			return true
+		}
+	}
+	return false
+}
+
+// TestMemoryManager_AddGetDelete 覆盖基础增删查：字段一致、按角色过滤、
+// 删除后不可见、删除不存在的 ID/用户返回 false。
+func TestMemoryManager_AddGetDelete(t *testing.T) {
+	mgr, path := newTestMemoryManager(t)
+
+	if got := mgr.GetStoragePath(); got != path {
+		t.Fatalf("GetStoragePath() = %q, 期望 %q", got, path)
+	}
+	// 全新用户没有任何记忆（默认记忆只属于 user_default）。
+	if got := mgr.GetMemories("u1", "hoshino", 0); len(got) != 0 {
+		t.Fatalf("新建管理器后 GetMemories(u1) 应为空, 实际 %d 条: %v", len(got), memoryContents(got))
+	}
+
+	item := mgr.AddMemory("u1", "hoshino", "指挥官喜欢吃草莓蛋糕", MemoryCategoryUserFact, 3)
+	if item.ID == "" {
+		t.Fatalf("AddMemory 返回的 ID 不应为空")
+	}
+	if item.UserID != "u1" || item.PersonaID != "hoshino" || item.Category != MemoryCategoryUserFact || item.Content != "指挥官喜欢吃草莓蛋糕" || item.Importance != 3 {
+		t.Fatalf("AddMemory 返回字段与入参不一致: %+v", item)
+	}
+
+	other := mgr.AddMemory("u1", "other-persona", "另一角色的记忆", MemoryCategorySharedMoment, 5)
+
+	// 按 personaID 过滤：hoshino 只能取到自己的条目。
+	hoshino := mgr.GetMemories("u1", "hoshino", 0)
+	if len(hoshino) != 1 || hoshino[0].ID != item.ID || hoshino[0].Content != item.Content || hoshino[0].Category != item.Category || hoshino[0].Importance != item.Importance {
+		t.Fatalf("GetMemories(hoshino) = %+v, 期望仅含刚写入的条目 %+v", hoshino, item)
+	}
+
+	// personaID 传空时取该用户全部角色的记忆。
+	if all := mgr.GetMemories("u1", "", 0); len(all) != 2 {
+		t.Fatalf("GetMemories(personaID=\"\") 应为 2 条, 实际 %d 条", len(all))
+	}
+
+	// 删除已存在条目返回 true 且之后取不到。
+	if !mgr.DeleteMemory("u1", item.ID) {
+		t.Fatalf("DeleteMemory(已存在 ID) 应返回 true")
+	}
+	if got := mgr.GetMemories("u1", "hoshino", 0); len(got) != 0 {
+		t.Fatalf("删除后 GetMemories(hoshino) 应为空, 实际 %v", memoryContents(got))
+	}
+	// 再次删除同一 ID、删除不存在用户/ID 均返回 false。
+	if mgr.DeleteMemory("u1", item.ID) {
+		t.Fatalf("重复 DeleteMemory(同一 ID) 应返回 false")
+	}
+	if mgr.DeleteMemory("no-such-user", other.ID) {
+		t.Fatalf("DeleteMemory(不存在的用户) 应返回 false")
+	}
+	if mgr.DeleteMemory("u1", "mem_nonexistent") {
+		t.Fatalf("DeleteMemory(不存在的 ID) 应返回 false")
+	}
+}
+
+// TestMemoryManager_GetMemories_SortAndLimit 覆盖 GetMemories 的排序
+// （importance 降序）与 limit 截断。用互不相同的 importance 保证确定性，
+// 不依赖同一秒内 timestamp 相同情况下的次序。
+func TestMemoryManager_GetMemories_SortAndLimit(t *testing.T) {
+	mgr, _ := newTestMemoryManager(t)
+	mgr.AddMemory("u1", "hoshino", "低重要记忆", MemoryCategoryUserFact, 1)
+	mgr.AddMemory("u1", "hoshino", "高重要记忆", MemoryCategoryUserFact, 5)
+	mgr.AddMemory("u1", "hoshino", "中重要记忆", MemoryCategoryUserFact, 3)
+
+	all := mgr.GetMemories("u1", "hoshino", 0)
+	wantOrder := []string{"高重要记忆", "中重要记忆", "低重要记忆"}
+	if got := memoryContents(all); fmt.Sprint(got) != fmt.Sprint(wantOrder) {
+		t.Fatalf("GetMemories 应按 importance 降序 %v, 实际 %v", wantOrder, got)
+	}
+
+	limited := mgr.GetMemories("u1", "hoshino", 2)
+	if got := memoryContents(limited); fmt.Sprint(got) != fmt.Sprint(wantOrder[:2]) {
+		t.Fatalf("GetMemories(limit=2) 应为 %v, 实际 %v", wantOrder[:2], got)
+	}
+
+	// limit<=0 表示不限条数（实现只在 limit>0 时截断）。
+	if got := mgr.GetMemories("u1", "hoshino", -1); len(got) != 3 {
+		t.Fatalf("GetMemories(limit=-1) 应返回全部 3 条, 实际 %d 条", len(got))
+	}
+}
+
+// TestMemoryManager_AddMemory_NoDeduplication_CurrentBehavior 记录当前实现：
+// AddMemory 不去重，相同内容重复写入会产生多条、ID 不同。
+// 这是已知遗留（见 PR 正文），此处只锁定当前行为、不改业务代码。
+func TestMemoryManager_AddMemory_NoDeduplication_CurrentBehavior(t *testing.T) {
+	mgr, _ := newTestMemoryManager(t)
+	first := mgr.AddMemory("u1", "hoshino", "重复写入的内容", MemoryCategoryUserFact, 3)
+	second := mgr.AddMemory("u1", "hoshino", "重复写入的内容", MemoryCategoryUserFact, 3)
+
+	if first.ID == second.ID {
+		t.Fatalf("两次 AddMemory 应生成不同 ID, 实际均为 %q", first.ID)
+	}
+	got := mgr.GetMemories("u1", "hoshino", 0)
+	if len(got) != 2 {
+		t.Fatalf("当前实现不去重: 重复写入 2 次后期望 2 条, 实际 %d 条: %v", len(got), memoryContents(got))
+	}
+}
+
+// TestMemoryManager_AddMemory_NoLimitEviction_CurrentBehavior 记录当前实现：
+// AddMemory 没有每用户条数上限、也没有淘汰策略，写入多少保留多少。
+// 这是已知遗留（见 PR 正文）；上限/淘汰若后续实现，本用例会失败以提示补断言。
+func TestMemoryManager_AddMemory_NoLimitEviction_CurrentBehavior(t *testing.T) {
+	mgr, _ := newTestMemoryManager(t)
+	const total = 120
+	for i := 0; i < total; i++ {
+		mgr.AddMemory("u1", "hoshino", fmt.Sprintf("批量记忆条目%d", i), MemoryCategoryUserFact, i%6)
+	}
+
+	got := mgr.GetMemories("u1", "hoshino", 0)
+	if len(got) != total {
+		t.Fatalf("当前实现无上限/不淘汰: 期望保留全部 %d 条, 实际 %d 条", total, len(got))
+	}
+	if contents := memoryContents(got); !containsContent(contents, "批量记忆条目0") || !containsContent(contents, fmt.Sprintf("批量记忆条目%d", total-1)) {
+		t.Fatalf("首尾条目都不应被淘汰, 首条存在=%v 末条存在=%v", containsContent(contents, "批量记忆条目0"), containsContent(contents, fmt.Sprintf("批量记忆条目%d", total-1)))
+	}
+}
+
+// seedRecallMemories 写入三条主题互不重叠的记忆，故意让强相关条目重要性最低，
+// 用以证明召回中相关性（2-gram 重叠*10）能压过重要性差距。
+func seedRecallMemories(t *testing.T, mgr *MemoryManager) {
+	t.Helper()
+	mgr.AddMemory("u1", "hoshino", "指挥官喜欢吃草莓蛋糕", MemoryCategoryUserFact, 1)
+	mgr.AddMemory("u1", "hoshino", "指挥官正在上海出差", MemoryCategoryUserFact, 5)
+	mgr.AddMemory("u1", "hoshino", "指挥官周末喜欢打篮球", MemoryCategorySharedMoment, 4)
+}
+
+func TestMemoryManager_RecallRelevantMemories_RelatedFirst(t *testing.T) {
+	mgr, _ := newTestMemoryManager(t)
+	seedRecallMemories(t, mgr)
+
+	recalled := mgr.RecallRelevantMemories("u1", "hoshino", "草莓蛋糕真好吃啊", 0)
+	if len(recalled) != 3 {
+		t.Fatalf("RecallRelevantMemories 应返回全部 3 条排序结果, 实际 %d 条", len(recalled))
+	}
+	if recalled[0].Content != "指挥官喜欢吃草莓蛋糕" {
+		t.Fatalf("强相关条目应排第一, 实际第一条为 %q (全部: %v)", recalled[0].Content, memoryContents(recalled))
+	}
+
+	// limit 截断只保留排序最靠前者。
+	top1 := mgr.RecallRelevantMemories("u1", "hoshino", "草莓蛋糕真好吃啊", 1)
+	if len(top1) != 1 || top1[0].Content != "指挥官喜欢吃草莓蛋糕" {
+		t.Fatalf("RecallRelevantMemories(limit=1) 应仅为草莓蛋糕条目, 实际 %+v", top1)
+	}
+}
+
+// TestMemoryManager_RecallRelevantMemories_UnrelatedFallsBackToImportance 记录当前实现：
+// 与任意记忆都无 2-gram 重叠时不做过滤（不返回空），而是按 importance 降序返回全部。
+func TestMemoryManager_RecallRelevantMemories_UnrelatedFallsBackToImportance(t *testing.T) {
+	mgr, _ := newTestMemoryManager(t)
+	seedRecallMemories(t, mgr)
+
+	recalled := mgr.RecallRelevantMemories("u1", "hoshino", "今天月亮真圆啊", 0)
+	if len(recalled) != 3 {
+		t.Fatalf("无关消息下当前实现不滤除任何条目, 期望 3 条, 实际 %d 条", len(recalled))
+	}
+	// 无重叠时分数即 importance：上海出差(5) > 篮球(4) > 草莓蛋糕(1)。
+	wantOrder := []string{"指挥官正在上海出差", "指挥官周末喜欢打篮球", "指挥官喜欢吃草莓蛋糕"}
+	if got := memoryContents(recalled); fmt.Sprint(got) != fmt.Sprint(wantOrder) {
+		t.Fatalf("无关消息应回退到 importance 降序 %v, 实际 %v", wantOrder, got)
+	}
+}
+
+func TestMemoryManager_RecallRelevantMemories_EmptyMessageAndEmptyStore(t *testing.T) {
+	mgr, _ := newTestMemoryManager(t)
+
+	if got := mgr.RecallRelevantMemories("u1", "hoshino", "任意消息", 0); len(got) != 0 {
+		t.Fatalf("无任何记忆时召回应为空, 实际 %v", memoryContents(got))
+	}
+
+	seedRecallMemories(t, mgr)
+	// 空消息走 GetMemories 的 importance 降序回退，并受 limit 截断。
+	recalled := mgr.RecallRelevantMemories("u1", "hoshino", "", 2)
+	wantOrder := []string{"指挥官正在上海出差", "指挥官周末喜欢打篮球"}
+	if got := memoryContents(recalled); fmt.Sprint(got) != fmt.Sprint(wantOrder) {
+		t.Fatalf("空消息召回(limit=2) 应为 %v, 实际 %v", wantOrder, got)
+	}
+}
+
+// TestMemoryManager_ExtractPreferenceFromDialogue 覆盖实现支持的三种句式
+// （喜欢/称呼/约定）及不支持的情况：无偏好句与「我讨厌…」均返回 nil。
+// 「讨厌」句式当前未被正则覆盖，是已知遗留（见 PR 正文），此处锁定当前行为。
+func TestMemoryManager_ExtractPreferenceFromDialogue(t *testing.T) {
+	tests := []struct {
+		name       string
+		message    string
+		wantNil    bool
+		wantSub    string // 抽取内容应包含的子串（捕获组）
+		category   string
+		importance int
+	}{
+		{
+			name: "喜欢", message: "我很喜欢草莓蛋糕", wantSub: "草莓蛋糕",
+			category: MemoryCategoryUserFact, importance: 4,
+		},
+		{
+			name: "最喜欢", message: "我最喜欢打篮球", wantSub: "打篮球",
+			category: MemoryCategoryUserFact, importance: 4,
+		},
+		{
+			name: "称呼", message: "叫我小星星", wantSub: "小星星",
+			category: MemoryCategoryUserFact, importance: 5,
+		},
+		{
+			name: "约定", message: "记住每天晚上要一起看星星", wantSub: "每天晚上要一起看星星",
+			category: MemoryCategoryEmotionalPromise, importance: 5,
+		},
+		{
+			name: "讨厌句式当前不支持", message: "我讨厌香菜", wantNil: true,
+		},
+		{
+			name: "无偏好", message: "今天天气怎么样", wantNil: true,
+		},
+		{
+			name: "空消息", message: "", wantNil: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mgr, _ := newTestMemoryManager(t)
+			item := mgr.ExtractPreferenceFromDialogue("u1", "hoshino", tt.message)
+
+			if tt.wantNil {
+				if item != nil {
+					t.Fatalf("消息 %q 期望返回 nil, 实际抽取到 %+v", tt.message, item)
+				}
+				if got := mgr.GetMemories("u1", "hoshino", 0); len(got) != 0 {
+					t.Fatalf("返回 nil 时不应落库任何记忆, 实际 %v", memoryContents(got))
+				}
+				return
+			}
+
+			if item == nil {
+				t.Fatalf("消息 %q 期望抽取到偏好, 实际返回 nil", tt.message)
+			}
+			if item.Category != tt.category || item.Importance != tt.importance {
+				t.Fatalf("消息 %q 抽取 category/importance = %s/%d, 期望 %s/%d", tt.message, item.Category, item.Importance, tt.category, tt.importance)
+			}
+			if !strings.Contains(item.Content, tt.wantSub) {
+				t.Fatalf("消息 %q 抽取内容 %q 应包含捕获组 %q", tt.message, item.Content, tt.wantSub)
+			}
+			// 抽取结果应同时落库，可被 GetMemories 取到。
+			got := mgr.GetMemories("u1", "hoshino", 0)
+			if len(got) != 1 || got[0].ID != item.ID {
+				t.Fatalf("抽取结果应落库 1 条且 ID 一致, 实际 %+v", got)
+			}
+		})
+	}
+}
+
+// TestMemoryManager_Persistence 覆盖持久化：同一 storagePath 新建管理器
+// 仍能读回此前写入（及删除后状态、落盘文件存在）。
+func TestMemoryManager_Persistence(t *testing.T) {
+	mgr, path := newTestMemoryManager(t)
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("NewMemoryManager 应已在 storagePath 落盘文件, stat 错误: %v", err)
+	}
+
+	kept := mgr.AddMemory("u1", "hoshino", "要保留的记忆", MemoryCategoryUserFact, 4)
+	dropped := mgr.AddMemory("u1", "hoshino", "要删除的记忆", MemoryCategorySharedMoment, 2)
+	if !mgr.DeleteMemory("u1", dropped.ID) {
+		t.Fatalf("删除待删条目应成功")
+	}
+
+	reopened := NewMemoryManager(path)
+	got := reopened.GetMemories("u1", "hoshino", 0)
+	if len(got) != 1 || got[0].ID != kept.ID || got[0].Content != kept.Content || got[0].Category != kept.Category || got[0].Importance != kept.Importance {
+		t.Fatalf("重开管理器后应仅剩保留条目 %+v, 实际 %+v", kept, got)
+	}
+}
+
+// TestMemoryManager_ContextPromptFragment 覆盖上下文片段：无记忆返回空串，
+// 有记忆时包含记忆内容；内部走召回，至多拼接 4 条（按重要性优先）。
+func TestMemoryManager_ContextPromptFragment(t *testing.T) {
+	mgr, _ := newTestMemoryManager(t)
+
+	if frag := mgr.GetContextPromptFragment("u1", "hoshino"); frag != "" {
+		t.Fatalf("无记忆时 GetContextPromptFragment 应为空串, 实际 %q", frag)
+	}
+	if frag := mgr.GetContextPromptFragmentWithRecall("u1", "hoshino", "草莓蛋糕"); frag != "" {
+		t.Fatalf("无记忆时 GetContextPromptFragmentWithRecall 应为空串, 实际 %q", frag)
+	}
+
+	mgr.AddMemory("u1", "hoshino", "指挥官喜欢吃草莓蛋糕", MemoryCategoryUserFact, 3)
+	if frag := mgr.GetContextPromptFragment("u1", "hoshino"); !strings.Contains(frag, "指挥官喜欢吃草莓蛋糕") {
+		t.Fatalf("片段应包含记忆内容, 实际 %q", frag)
+	}
+
+	// 召回版：按当前消息相关性拼装时也应包含强相关条目。
+	mgr.AddMemory("u1", "hoshino", "指挥官正在上海出差", MemoryCategoryUserFact, 5)
+	frag := mgr.GetContextPromptFragmentWithRecall("u1", "hoshino", "草莓蛋糕真好吃啊")
+	if !strings.Contains(frag, "指挥官喜欢吃草莓蛋糕") {
+		t.Fatalf("带召回的片段应包含强相关内容, 实际 %q", frag)
+	}
+}
+
+func TestMemoryManager_ContextPromptFragment_LimitFour(t *testing.T) {
+	mgr, _ := newTestMemoryManager(t)
+	for i := 1; i <= 6; i++ {
+		mgr.AddMemory("u1", "hoshino", fmt.Sprintf("unique-memory-%d", i), MemoryCategoryUserFact, i)
+	}
+
+	frag := mgr.GetContextPromptFragment("u1", "hoshino")
+	for _, must := range []string{"unique-memory-6", "unique-memory-5", "unique-memory-4", "unique-memory-3"} {
+		if !strings.Contains(frag, must) {
+			t.Fatalf("片段至多 4 条且应含重要性最高的 %s, 实际 %q", must, frag)
+		}
+	}
+	for _, mustNot := range []string{"unique-memory-2", "unique-memory-1"} {
+		if strings.Contains(frag, mustNot) {
+			t.Fatalf("片段不应包含重要性最低的 %s, 实际 %q", mustNot, frag)
+		}
+	}
+}
