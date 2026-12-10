@@ -46,7 +46,9 @@ func spaceReadBattleKind(t *testing.T, conn *websocket.Conn, wantKind string) ma
 // dummy_hp/hps/winner_id/at）逐字段对齐：hub 单测（battle_test.go）只验证裁定结果，
 // 本测试用真实 WS 连接证明服务端真的按这组字段名广播。
 func TestSpaceBattleWebSocketFlow(t *testing.T) {
-	server := newSpaceTestServer(t)
+	// 用可控时钟替代真实等待：冷却/格挡窗推进全凭 clock.Advance，本用例其余断言只读帧字段、不量真实时间。
+	clock := newSpaceFakeClock()
+	server := newSpaceTestServerWithClock(t, clock.Now)
 
 	var created spaceSessionWire
 	if status := spacePostJSON(t, server.URL, "/api/v1/space/rooms", map[string]any{
@@ -114,8 +116,8 @@ func TestSpaceBattleWebSocketFlow(t *testing.T) {
 	// 冷却（battle.go：now < nextAttackAt 返回 ErrBattleCooldown，WS 层只回发送者 error 帧、不广播）：
 	// 紧接着再 attack 同一目标 → 房主收到 type=error 且 detail 为冷却文案；访客不收到新的 battle 帧，
 	// 用访客随后 guard 帧的第一帧性证明（若冷却误广播 hit，访客第一帧会是 hit 且血量再掉）。
-	// Hub.now 在 internal/test 包不可注入（未导出），故用真实时钟：本段只断言「立即再攻被拒」，
-	// 不依赖 sleep 精确值，稳定。格挡后需越过 900ms 冷却再攻，见下方唯一一次 sleep。
+	// 本用例经 Config.Clock 注入可控时钟且开局后未推进，时刻冻结：立即再攻必然仍在冷却内被拒，确定性成立。
+	// 格挡后需越过 900ms 冷却再攻，见下方时钟推进（不再真实 sleep）。
 	if err := hostConn.WriteJSON(map[string]any{
 		"type": "battle_action", "action": "attack", "target_id": guestID,
 	}); err != nil {
@@ -144,8 +146,8 @@ func TestSpaceBattleWebSocketFlow(t *testing.T) {
 	spaceBattleHP(t, "房主 guard 帧", hostGuard, guestID, space.BattleMaxHP-space.BattleAttackDamage)
 
 	// 越过攻击冷却（900ms）但仍在格挡窗（2s）内再攻：伤害减半（battle.go：damage /= 2）。
-	// 唯一一次真实 sleep：冷却+100ms，距 guard 约 1s < 2s 格挡窗，两侧各留约 1s 裕量，整测 <5s。
-	time.Sleep(space.BattleAttackCooldown + 100*time.Millisecond)
+	// 时钟推进 1s：距 guard 约 1s < 2s 格挡窗、且 > 900ms 攻击冷却，零真实等待。
+	clock.Advance(time.Second)
 	if err := hostConn.WriteJSON(map[string]any{
 		"type": "battle_action", "action": "attack", "target_id": guestID,
 	}); err != nil {

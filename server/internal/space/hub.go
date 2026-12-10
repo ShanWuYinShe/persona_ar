@@ -316,6 +316,8 @@ type Config struct {
 	EmptyRoomTTL time.Duration
 	// SweepInterval 后台清理扫描间隔。
 	SweepInterval time.Duration
+	// Clock 时钟注入点，测试用；为 nil 时使用 time.Now。
+	Clock func() time.Time
 }
 
 // DefaultConfig 返回生产默认配置（空房间保留 10 分钟）。
@@ -400,9 +402,13 @@ func NewHub(cfg Config) *Hub {
 	if cfg.EmptyRoomTTL < 0 {
 		cfg.EmptyRoomTTL = defaultEmptyRoomTTL
 	}
+	nowFn := time.Now
+	if cfg.Clock != nil {
+		nowFn = cfg.Clock
+	}
 	h := &Hub{
 		cfg:   cfg,
-		now:   time.Now,
+		now:   nowFn,
 		rooms: make(map[string]*room),
 		codes: make(map[string]string),
 		stop:  make(chan struct{}),
