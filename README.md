@@ -110,6 +110,7 @@ go run ./cmd/server
 - **IP 限流**：`/api/v1` 按客户端 IP 令牌桶限流，默认 20 req/s、突发 40，可用 `RATE_LIMIT_RPS` / `RATE_LIMIT_BURST` 调整；超额返回 429 `{"error":"rate_limited","retry_after_ms":N}` 并带 `Retry-After` 头。`/healthz` 与 WebSocket 升级请求不限流。
   - **可信代理** `RATE_LIMIT_TRUSTED_PROXIES`（默认 `127.0.0.1,::1`，逗号分隔）：同机 nginx 反代保持默认；直连无反代设 `none`；Cloudflare 等外部反代填其回源 IP 段，否则 `X-Forwarded-For` 可被伪造绕过限流，或所有用户共用回环 IP 一个桶被 429。
   - 多实例时令牌桶按进程内存独立计数，限额约为单机值 × 实例数；需要全局限额应在网关层做，或改共享存储。
+- 环境变量模板见仓库根目录 `.env.example`（复制为 `.env` 后按需填写，密钥留空则回退内置规则/端侧能力）。
 
 ### 2. 下载预编译 APK（推荐）
 
