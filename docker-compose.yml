@@ -5,6 +5,7 @@ services:
       dockerfile: Dockerfile
       args:
         APP_VERSION: ${APP_VERSION:-2.1.0-dev}
+        APP_COMMIT: ${APP_COMMIT:-dev}
     container_name: persona_ar_brain
     ports:
       - "8000:8000"
