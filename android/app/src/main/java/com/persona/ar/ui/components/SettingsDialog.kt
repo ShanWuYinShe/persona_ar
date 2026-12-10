@@ -317,7 +317,7 @@ fun SettingsDialog(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "触发动作后可点右侧「收起观赏」或主屏幕左下「动作」按钮全屏观赏。",
+                            text = "点右侧「收起观赏」会关掉设置面板直接看手办；主界面左下「动作」也能随时触发动作。",
                             color = Color(0xFF6B587B),
                             fontSize = 10.sp,
                             lineHeight = 14.sp,
@@ -721,6 +721,14 @@ fun SettingsDialog(
                 }
 
                 // 底部按钮栏
+                Text(
+                    text = "连接与模型配置点此保存；对话方式、气泡、显示开关等改动即时生效。",
+                    fontSize = 10.sp,
+                    color = Color.Gray,
+                    lineHeight = 14.sp,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(4.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,
@@ -763,12 +771,13 @@ fun SettingsDialog(
                             containerColor = Color(0xFFFF5277)
                         ),
                         shape = RoundedCornerShape(14.dp),
+                        enabled = serverInput.trim().isNotEmpty(),
                         modifier = Modifier
                             .heightIn(min = 44.dp)
                             .border(1.8.dp, borderColor, RoundedCornerShape(14.dp))
                     ) {
                         Text(
-                            text = "保存并应用",
+                            text = "保存连接配置",
                             color = Color.White,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Black
