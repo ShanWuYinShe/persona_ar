@@ -65,6 +65,18 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Validate docker-compose config
+        run: |
+          if docker compose version >/dev/null 2>&1; then
+            docker compose -f docker-compose.yml config -q
+          elif command -v docker-compose >/dev/null 2>&1; then
+            docker-compose -f docker-compose.yml config -q
+          else
+            echo "::error title=docker compose 不可用::CI 环境既无 docker compose 子命令也无 docker-compose，无法校验 docker-compose.yml"
+            exit 1
+          fi
+          echo "OK: docker-compose.yml 解析通过"
+
       - name: Build server Docker image
         run: |
           docker build -t persona-ar-server:test --build-arg APP_VERSION=${GITHUB_SHA::7} --build-arg APP_COMMIT=${GITHUB_SHA} ./server
