@@ -13,8 +13,12 @@ import (
 )
 
 const (
-	// maxRateLimitBuckets 单 IP 令牌桶数量上限的触发值：超过后清理空闲桶，防止 map 无限增长。
-	maxRateLimitBuckets = 4096
+	// maxRateLimitBuckets 令牌桶硬容量：map 中桶数量绝不超过该值，内存有确定上限。
+	// 取 65536 而非旧的清理触发值 4096：单桶只有令牌数与两个时间戳，叠加 map 条目与 IP 字符串后
+	// 也只是数百字节量级，65536 个桶约十 MB 量级（估算）、内存可接受；而 4096 在 10 分钟空闲窗口内
+	// 很容易被合法的分散来源打满（CGNAT 地址池轮换、IPv6 临时地址、用户量较大等），误伤新用户。
+	// 代价是极端洪水下新来源会被拒绝（见 take），换来内存硬上限。
+	maxRateLimitBuckets = 65536
 	// rateLimitIdleTTL 空闲桶存活时间：超过该时长未被访问的桶在清理时移除。
 	rateLimitIdleTTL = 10 * time.Minute
 )
@@ -122,11 +126,20 @@ func (rl *rateLimiter) take(ip string, now time.Time) (bool, time.Duration) {
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
 
-	if len(rl.buckets) > maxRateLimitBuckets {
-		rl.cleanupLocked(now)
-	}
 	b, ok := rl.buckets[ip]
 	if !ok {
+		// 新 IP 需要新建桶。桶数达硬容量时先清理空闲桶；清理后仍满则拒绝该新来源、
+		// 不为它建桶（由 handler 回 429），保证内存硬上限。
+		// 这里刻意不淘汰任何活跃桶：淘汰老用户桶会让攻击者用大量新 IP 把老桶挤掉，
+		// 被挤掉的用户下次请求就等于拿到一个新的满额度桶，限额被变相重置、等于放宽限流；
+		// 拒绝新来源只牺牲极端洪水场景下的新连接（空闲桶随 TTL 清理后即可恢复），
+		// 已有桶的 IP 不受影响、照常补充令牌判定。随机/LRU 淘汰活跃桶即属此类，不采用。
+		if len(rl.buckets) >= maxRateLimitBuckets {
+			rl.cleanupLocked(now)
+		}
+		if len(rl.buckets) >= maxRateLimitBuckets {
+			return false, time.Second
+		}
 		b = &tokenBucket{tokens: float64(rl.burst), lastRefill: now, lastSeen: now}
 		rl.buckets[ip] = b
 	}
