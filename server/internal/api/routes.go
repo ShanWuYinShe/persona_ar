@@ -32,7 +32,8 @@ func RegisterRoutes(r *gin.Engine) {
 		})
 	})
 
-	apiV1 := r.Group("/api/v1")
+	// 所有 v1 接口统一限制请求体大小（ASR 上传走更大的音频上限）
+	apiV1 := r.Group("/api/v1", LimitRequestBody())
 	{
 		// 1. 对话交互
 		apiV1.POST("/chat/interact", handleChatInteract)
