@@ -41,6 +41,8 @@ data class PersonaUiState(
     val showDirectionHint: Boolean = true,
     val showGuideHints: Boolean = true,
     val showNearbyTags: Boolean = true,
+    /** 长按模型进入拖动的触感反馈（设置中可调，持久化） */
+    val longPressHaptic: Boolean = true,
     /** 首次使用引导是否已完成（完成过就不再显示） */
     val onboardingDone: Boolean = false,
     // 实时录音/对讲状态与音浪跳动柱

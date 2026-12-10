@@ -148,6 +148,7 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
                 showDirectionHint = snapshot.showDirectionHint,
                 showGuideHints = snapshot.showGuideHints,
                 showNearbyTags = snapshot.showNearbyTags,
+                longPressHaptic = snapshot.longPressHaptic,
                 onboardingDone = snapshot.onboardingDone,
                 activeModel = restoredActive,
                 installedModels = modelManager.installedModels.value,
@@ -183,6 +184,7 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
                 showDirectionHint = state.showDirectionHint,
                 showGuideHints = state.showGuideHints,
                 showNearbyTags = state.showNearbyTags,
+                longPressHaptic = state.longPressHaptic,
                 onboardingDone = state.onboardingDone,
                 activeModelId = state.activeModel?.id ?: modelManager.activeModel.value.id,
                 installedModelIds = modelManager.installedModels.value.map { it.id },
@@ -1310,6 +1312,9 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(showGuideHints = enabled) }
         persistCurrentSettings()
     }
+
+    /** 长按模型进入拖动时的触感反馈开关。 */
+    fun setLongPressHaptic(enabled: Boolean) { _uiState.update { it.copy(longPressHaptic = enabled) }; persistCurrentSettings() }
 
     /** 首次使用引导：点「知道啦」后持久化完成标记，之后不再出现。 */
     fun dismissOnboarding() {

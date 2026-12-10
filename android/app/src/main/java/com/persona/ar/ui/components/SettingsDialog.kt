@@ -50,6 +50,7 @@ fun SettingsDialog(
     currentShowDirectionHint: Boolean = true,
     currentShowGuideHints: Boolean = true,
     currentShowNearbyTags: Boolean = true,
+    currentLongPressHaptic: Boolean = true,
     currentServerUrl: String,
     isServerReachable: Boolean = false,
     isServerProbing: Boolean = false,
@@ -70,6 +71,7 @@ fun SettingsDialog(
     onToggleDirectionHint: (Boolean) -> Unit = {},
     onToggleGuideHints: (Boolean) -> Unit = {},
     onToggleNearbyTags: (Boolean) -> Unit = {},
+    onToggleLongPressHaptic: (Boolean) -> Unit = {},
     onUpdateServerUrl: (String) -> Unit,
     onTestServerConnection: (serverUrl: String, llmProvider: String, llmBaseUrl: String, llmApiKey: String, llmModel: String) -> Unit = { _, _, _, _, _ -> },
     onUpdateLlmConfig: (provider: String, baseUrl: String, apiKey: String, model: String) -> Unit = { _, _, _, _ -> },
@@ -295,6 +297,12 @@ fun SettingsDialog(
                         subtitle = "同房间伙伴的名字、距离与互动入口",
                         checked = currentShowNearbyTags,
                         onCheckedChange = onToggleNearbyTags
+                    )
+                    DisplayToggleRow(
+                        title = "长按震动反馈",
+                        subtitle = "长按模型进入拖动时轻震一下，不需要可关闭",
+                        checked = currentLongPressHaptic,
+                        onCheckedChange = onToggleLongPressHaptic
                     )
                     Text(
                         text = "• 主界面右侧「沉浸」可一键隐藏全部 HUD；沉浸状态下右上角保留「退出沉浸」按钮，也可双击实景快速切换。",

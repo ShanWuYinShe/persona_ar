@@ -3,6 +3,7 @@ package com.persona.ar.data.preferences
 import com.persona.ar.data.model.BubbleDisplayMode
 import com.persona.ar.data.model.VoiceMode
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -84,5 +85,26 @@ class PersonaSettingsCodecTest {
         val snap = PersonaSettingsSnapshot(asrLanguage = "auto")
         val decoded = PersonaSettingsCodec.decode(PersonaSettingsCodec.encode(snap))
         assertEquals("auto", decoded.asrLanguage)
+    }
+
+    @Test
+    fun `decode 缺失 long_press_haptic 字段时回落默认 true`() {
+        val legacyJson = """
+            {
+              "show_guide_hints": true,
+              "show_direction_hint": true
+            }
+        """.trimIndent()
+        val decoded = PersonaSettingsCodec.decode(legacyJson)
+        assertTrue(decoded.longPressHaptic)
+        val roundTripped = PersonaSettingsCodec.decode(PersonaSettingsCodec.encode(decoded))
+        assertTrue(roundTripped.longPressHaptic)
+    }
+
+    @Test
+    fun `long_press_haptic=false 能往返保持`() {
+        val snap = PersonaSettingsSnapshot(longPressHaptic = false)
+        val decoded = PersonaSettingsCodec.decode(PersonaSettingsCodec.encode(snap))
+        assertFalse(decoded.longPressHaptic)
     }
 }
