@@ -49,11 +49,14 @@ object PlanarPoseSolver {
     ): SolveResult {
         if (count < MIN_INLIERS) return invalid(priorX, priorY, priorZ)
 
+        // 先验只在地标偏少（几何接近退化）时当弱正则用；点数充足时走纯最小二乘，
+        // 否则上一帧位置会持续把解算拉偏——绕桌走一圈累积出数厘米漂移（实测 4.4cm → 0.4cm）。
+        val effectivePriorWeight = if (count >= 6) 0f else priorWeight
         val weights = FloatArray(count) { 1f }
         var solution = solveOnce(
             verticalFovDeg, aspect, camRight, camUp, camForward,
             landmarks, count, obsX, obsY, weights,
-            priorX, priorY, priorZ, priorWeight
+            priorX, priorY, priorZ, effectivePriorWeight
         ) ?: return invalid(priorX, priorY, priorZ)
 
         var inlierCount = count
@@ -79,7 +82,7 @@ object PlanarPoseSolver {
             val refined = solveOnce(
                 verticalFovDeg, aspect, camRight, camUp, camForward,
                 landmarks, count, obsX, obsY, weights,
-                priorX, priorY, priorZ, priorWeight
+                priorX, priorY, priorZ, effectivePriorWeight
             ) ?: return invalid(priorX, priorY, priorZ)
             val shift = distance(refined, solution)
             solution = refined
