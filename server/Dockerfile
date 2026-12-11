@@ -1,5 +1,5 @@
 # 阶段 1: 编译构建
-FROM golang:alpine AS builder
+FROM golang:1.27.5-alpine AS builder
 
 WORKDIR /build
 
