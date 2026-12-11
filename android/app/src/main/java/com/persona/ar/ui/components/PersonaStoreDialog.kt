@@ -261,7 +261,7 @@ private fun GamePersonaCard(
                 )
 
                 Text(
-                    text = "${model.author} · v${model.version} · 3D手办",
+                    text = "${model.author} · 3D手办",
                     color = Color(0xFF9080A0),
                     fontSize = 10.sp,
                     maxLines = 1,

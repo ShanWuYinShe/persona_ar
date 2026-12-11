@@ -113,9 +113,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${{ github.ref_name }}" \
-            "persona-ar-${{ github.ref_name }}.apk" \
-            --title "次元回响 ${{ github.ref_name }}" \
-            --generate-notes \
-            --verify-tag
+          TAG="${{ github.ref_name }}"
+          NOTES_FILE="../docs/release-notes/${TAG}.md"
+          if [ -f "${NOTES_FILE}" ]; then
+            echo "使用手写发布说明: ${NOTES_FILE}"
+            gh release create "${TAG}" \
+              "persona-ar-${TAG}.apk" \
+              --title "次元回响 ${TAG}" \
+              --notes-file "${NOTES_FILE}" \
+              --verify-tag
+          else
+            echo "未找到手写发布说明，回退自动生成: ${NOTES_FILE}"
+            gh release create "${TAG}" \
+              "persona-ar-${TAG}.apk" \
+              --title "次元回响 ${TAG}" \
+              --generate-notes \
+              --verify-tag
+          fi
           gh release view "${{ github.ref_name }}" --json assets,url --jq '{url, assets: [.assets[].name]}'
