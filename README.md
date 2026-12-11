@@ -118,6 +118,21 @@ go run ./cmd/server
 下载 `persona-ar-vX.Y.Z.apk` 直接安装即可（默认使用 Android 调试密钥签名，可正常安装；
 如需正式分发密钥请联系维护者）。
 
+#### 发布签名与版本升级
+
+- **签名方式**：Release APK 的签名由仓库 Secrets 决定——配置 `ANDROID_KEYSTORE_BASE64`（base64 编码的 jks）、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD` 四项后使用固定签名密钥；可选 `ANDROID_CERT_SHA256` 作为指纹门禁（与实际证书不一致时发布流程直接失败）。
+- **未配置时**：回退 AGP 自动生成的 debug keystore，**每次发布签名都不同**，用户覆盖安装会报 `INSTALL_FAILED_UPDATE_INCOMPATIBLE`，只能卸载重装（App 数据会清空）。
+- **配置方法**（在仓库有 admin 权限时执行，密钥不会进入仓库）：
+  ```bash
+  gh secret set ANDROID_KEYSTORE_BASE64 --repo <owner>/<repo> < release.jks.b64
+  printf '%s' "<storePassword>" | gh secret set ANDROID_KEYSTORE_PASSWORD --repo <owner>/<repo>
+  printf '%s' "<keyAlias>"      | gh secret set ANDROID_KEY_ALIAS       --repo <owner>/<repo>
+  printf '%s' "<keyPassword>"   | gh secret set ANDROID_KEY_PASSWORD    --repo <owner>/<repo>
+  printf '%s' "<certSha256>"    | gh secret set ANDROID_CERT_SHA256     --repo <owner>/<repo>
+  ```
+  证书指纹可用 `keytool -list -v -keystore release.jks -alias <alias> | grep SHA256` 获取（去掉冒号、转小写）。
+- **升级提示**：固定签名之前发布的版本（含 v2.3.12 及更早）与之后版本签名不兼容，升级时需卸载一次；此后同签名版本可原地覆盖升级、保留好感度/记忆/设置。
+
 ### 3. 本地构建与运行 Android 客户端
 
 1. 打开 Android Studio，选择 **Open** 并导入 `android` 目录。
