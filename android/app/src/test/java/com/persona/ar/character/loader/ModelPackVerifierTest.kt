@@ -41,6 +41,18 @@ class ModelPackVerifierTest {
     }
 
     @Test
+    fun rangeHeaderFor_zeroOrNegative_isNull() {
+        assertEquals(null, ModelPackVerifier.rangeHeaderFor(0L))
+        assertEquals(null, ModelPackVerifier.rangeHeaderFor(-1L))
+    }
+
+    @Test
+    fun rangeHeaderFor_positive_isOpenEndedRange() {
+        assertEquals("bytes=1024-", ModelPackVerifier.rangeHeaderFor(1024L))
+        assertEquals("bytes=1-", ModelPackVerifier.rangeHeaderFor(1L))
+    }
+
+    @Test
     fun mismatchDescriptions_includeNumbers() {
         assertTrue(ModelPackVerifier.describeSizeMismatch(10L, 20L).contains("10"))
         assertTrue(ModelPackVerifier.describeSizeMismatch(10L, 20L).contains("20"))
