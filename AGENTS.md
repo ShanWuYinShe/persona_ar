@@ -63,6 +63,7 @@
 - Android 模拟器已迁 Windows 原生：模拟器操作（启动、安装、截图、logcat）用 `win-adb`（自动维护到 Windows adb 的隧道），不要用 Mac 的 `adb` 连模拟器。
 - persona_ar 专属判据：可安装机型要求 `minSdk 26`（见 `android/app/build.gradle.kts`），ABI 需与打包产物匹配；ARCore 为可选能力（`android.hardware.camera.ar` 声明 `required="false"`、`com.google.ar.core` 为 `optional`），无 ARCore / 无 GMS 设备自动使用基于 IMU 与稀疏光流的 6DoF `UniversalSensorSurfaceTracker`。因此「ARCore 物理平面检测 / 空间锚定」的验收必须在支持 ARCore 的真机上：`$ANDROID_HOME/platform-tools/adb -s <serial> shell pm list features | grep android.hardware.camera.ar` 有输出，且应用内 `ArCoreApk.checkAvailability()` 返回支持；`$ANDROID_HOME/platform-tools/adb -s <serial> logcat` 出现 `ARSessionManager` 的 Universal Sensor 日志即说明走的是通用视觉-惯性路径。Filament 3D 渲染与光影融合、6DoF 拖拽定位、动作表情与语音交互可在普通真机验证。
 - 走查记录与 PR 证据必须写明设备型号 + 系统版本 + serial（模拟器写 AVD/实例名），启动/安装/截图等命令固定带 `-s <serial>`；模拟器与降级路径的结论不得当作 ARCore 真机结论。
+- **走查前后必须复位设备**：改系统设置前先记录原值（如 `adb shell settings get system screen_brightness`），结束时把亮度调回、`am force-stop` 停掉被测 App、`input keyevent 223` 熄屏，并恢复无线/飞行模式等原有开关；**不要保留高亮屏与相机预览常驻**——实测 60% 电量在最大亮度 + AR 预览下约 5 小时会被耗尽，会导致后续验证被迫中断。
 
 ## 敏感凭据规范
 - 任何真实 API Token（如 `LLM_API_KEY`）严禁写入代码、文档、commit 记录或日志；统一通过环境变量或 `.env` 注入。
