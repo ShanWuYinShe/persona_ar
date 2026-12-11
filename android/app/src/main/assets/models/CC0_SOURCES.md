@@ -33,7 +33,7 @@ python3 android/tools/prepare_model.py "<源 .vrm>" "<产物 .glb>"
 | hair_sample_female | `python3 android/tools/prepare_model.py ".workwork/model-sources/raw/HairSample_Female.vrm" ".workwork/model-convert/batchB/HairSample_Female.glb"` |
 | hair_sample_male | `python3 android/tools/prepare_model.py ".workwork/model-sources/raw/HairSample_Male.vrm" ".workwork/model-convert/batchB/HairSample_Male.glb"` |
 
-入库时仅把转换产物复制到 `android/app/src/main/assets/models/<id>/figure.glb`，并新增同名 `<id>.persona.json`；未改动任何 Kotlin 代码或现有角色资产。
+入库时仅把转换产物复制到 `android/app/src/main/assets/models/<id>/figure.glb`，并新增同名 `<id>.persona.json`；未改动任何 Kotlin 代码或现有角色资产。`prepare_model.py` 现同时支持 VRM 1.0（`VRMC_vrm`）：剥离 `VRMC_*` 扩展、按 `humanBones` 重命名人形骨骼、按 `expressions.preset` 绑定写 mesh 级 `extras.targetNames`（`Fcl_` 键）；VRM 1.0 模型入库前仍需单独核实许可证，未随本批入库。
 
 ## 统计（来自 batchA/batchB report.json）
 
