@@ -1,5 +1,7 @@
 package com.persona.ar.ui.components
 
+import android.content.Context
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -16,6 +18,7 @@ import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.*
@@ -25,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -110,6 +114,7 @@ fun SettingsDialog(
     var asrModel by remember { mutableStateOf(currentAsrModel) }
     var asrLanguage by remember { mutableStateOf(currentAsrLanguage) }
     var showAsrApiKey by remember { mutableStateOf(false) }
+    var showModelCredits by remember { mutableStateOf(false) }
 
     val borderColor = Color(0xFF281C38)
     val surfaceCream = Color(0xFFFFFDF9)
@@ -728,6 +733,28 @@ fun SettingsDialog(
                     }
                 }
 
+                // 6. 作品致谢：角色模型作者与来源（动态读取 assets/models/*.persona.json，满足署名要求）
+                SectionContainer(
+                    icon = Icons.Filled.Star,
+                    title = "作品致谢",
+                    sectionBg = sectionBg,
+                    borderColor = borderColor
+                ) {
+                    Text(
+                        text = "角色模型来自各自作者，署名与来源汇总见此处。",
+                        color = Color(0xFF6B587B),
+                        fontSize = 10.sp,
+                        lineHeight = 14.sp
+                    )
+                    GameMiniChip(
+                        title = "查看角色来源",
+                        isSelected = false,
+                        activeColor = Color(0xFF00B0FF),
+                        onClick = { showModelCredits = true },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
                 // 底部按钮栏
                 Text(
                     text = "连接与模型配置点此保存；对话方式、气泡、显示开关等改动即时生效。",
@@ -795,6 +822,10 @@ fun SettingsDialog(
             }
             }
         }
+    }
+
+    if (showModelCredits) {
+        ModelCreditsDialog(onDismiss = { showModelCredits = false })
     }
 }
 
@@ -955,3 +986,127 @@ private fun DisplayToggleRow(
         )
     }
 }
+
+/**
+ * 作品致谢弹窗：动态读取 assets/models 目录下的 persona.json 文件并逐行列出「名称 · 作者（版本）」。
+ * 角色会持续增加，故不硬编码列表；将来接入需署名模型时在此处即可看到作者署名。
+ */
+@Composable
+private fun ModelCreditsDialog(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val credits = remember { loadPersonaCredits(context) }
+    val borderColor = Color(0xFF281C38)
+    val surfaceCream = Color(0xFFFFFDF9)
+
+    Dialog(onDismissRequest = onDismiss) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(0.85f)
+                .clip(RoundedCornerShape(24.dp))
+                .background(surfaceCream)
+                .border(2.dp, borderColor, RoundedCornerShape(24.dp))
+                .padding(20.dp)
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "作品致谢",
+                        color = borderColor,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Black
+                    )
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFFFFE0E8))
+                                .border(1.5.dp, borderColor, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "关闭",
+                                tint = Color(0xFFFF5277),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = "以下角色模型来自各自作者，按原许可证使用；CC0 模型可自由使用，需署名模型已在此列出",
+                    color = Color(0xFF6B587B),
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (credits.isEmpty()) {
+                        Text(
+                            text = "暂未读取到角色模型来源。",
+                            color = Color(0xFF6B587B),
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp
+                        )
+                    }
+                    credits.forEach { credit ->
+                        val authorDisplay = credit.author.ifBlank { "未知作者" }
+                        val line = if (credit.version.isNotBlank()) {
+                            "${credit.name} · $authorDisplay（${credit.version}）"
+                        } else {
+                            "${credit.name} · $authorDisplay"
+                        }
+                        Text(
+                            text = line,
+                            color = borderColor,
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = "CC0 来源汇总见 assets/models/CC0_SOURCES.md",
+                    color = Color(0xFF6B587B),
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp
+                )
+            }
+        }
+    }
+}
+
+/** 动态读取 assets/models 下全部 *.persona.json 的署名信息，按 id 排序；单个文件失败时跳过该条。 */
+private fun loadPersonaCredits(context: Context): List<PersonaCredit> =
+    try {
+        (context.assets.list("models") ?: emptyArray())
+            .filter { it.endsWith(".persona.json") }
+            .sorted()
+            .mapNotNull { file ->
+                try {
+                    parsePersonaCredit(
+                        context.assets.open("models/$file").bufferedReader().use { it.readText() }
+                    )
+                } catch (e: Exception) {
+                    null
+                }
+            }
+            .sortedBy { it.id }
+    } catch (e: Exception) {
+        emptyList()
+    }
