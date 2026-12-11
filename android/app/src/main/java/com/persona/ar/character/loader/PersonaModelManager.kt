@@ -6,9 +6,24 @@ import com.persona.ar.data.model.PersonaModelType
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import org.json.JSONObject
 
+/**
+ * 运行时模型下载状态（供伙伴/商城界面展示）。
+ */
+sealed interface ModelDownloadState {
+    data object Idle : ModelDownloadState
+    data class Downloading(val progress: Float) : ModelDownloadState
+    data class Failed(val message: String) : ModelDownloadState
+}
+
 class PersonaModelManager(private val context: Context? = null) {
+
+    private val repository: ModelPackRepository? = context?.let { ModelPackRepository(it) }
+
+    private val _downloadStates = MutableStateFlow<Map<String, ModelDownloadState>>(emptyMap())
+    val downloadStates: StateFlow<Map<String, ModelDownloadState>> = _downloadStates.asStateFlow()
 
     // 官方与工坊内置模型清单
     private val builtinModels = listOf(
@@ -90,7 +105,15 @@ class PersonaModelManager(private val context: Context? = null) {
         )
     )
 
-    private val allModels: List<PersonaModelManifest> = loadModelsFromAssetsOrBuiltin()
+    private val allModels: List<PersonaModelManifest> =
+        loadModelsFromAssetsOrBuiltin().map { manifest ->
+            // 需要运行时下载的角色：以本地文件是否真实存在为准，忽略清单里的历史标记
+            if (manifest.remoteUrl != null) {
+                manifest.copy(isInstalled = repository?.isInstalled(manifest.id) == true)
+            } else {
+                manifest
+            }
+        }
 
     private val _installedModels = MutableStateFlow<List<PersonaModelManifest>>(
         allModels.filter { it.isInstalled }
@@ -141,7 +164,10 @@ class PersonaModelManager(private val context: Context? = null) {
                                 tags = tags,
                                 isInstalled = obj.optBoolean("isInstalled", false),
                                 downloadsCount = obj.optInt("downloadsCount", 1000),
-                                rating = obj.optDouble("rating", 4.8).toFloat()
+                                rating = obj.optDouble("rating", 4.8).toFloat(),
+                                remoteUrl = obj.optString("remoteUrl").takeIf { it.isNotBlank() },
+                                remoteSha256 = obj.optString("remoteSha256").takeIf { it.isNotBlank() },
+                                remoteBytes = obj.optLong("remoteBytes", 0L)
                             )
                         )
                     }
@@ -157,9 +183,17 @@ class PersonaModelManager(private val context: Context? = null) {
      * 从本地持久化快照恢复已解锁角色列表与当前激活伙伴
      */
     fun restorePersistedState(activeModelId: String, installedModelIds: Collection<String>) {
-        val installedSet = (installedModelIds + listOf("hoshino", "luna")).toSet()
+        val downloaded = allModels.filter { it.remoteUrl != null && repository?.isInstalled(it.id) == true }
+            .map { it.id }
+            .toSet()
+        val installedSet = (installedModelIds + listOf("hoshino", "luna") + downloaded).toSet()
         val updatedStore = allModels.map { manifest ->
-            if (manifest.id in installedSet) manifest.copy(isInstalled = true) else manifest
+            val shouldInstall = if (manifest.remoteUrl != null) {
+                manifest.id in downloaded
+            } else {
+                manifest.id in installedSet
+            }
+            manifest.copy(isInstalled = shouldInstall)
         }
         _storeModels.value = updatedStore
         _installedModels.value = updatedStore.filter { it.isInstalled }
@@ -216,5 +250,71 @@ class PersonaModelManager(private val context: Context? = null) {
             _activeModel.value = _installedModels.value.first()
         }
         return true
+    }
+
+    /** 该角色是否为「需要运行时下载」的模型 */
+    fun isRemoteModel(modelId: String): Boolean =
+        _storeModels.value.find { it.id == modelId }?.remoteUrl != null
+
+    fun isDownloaded(modelId: String): Boolean = repository?.isInstalled(modelId) == true
+
+    /**
+     * 下载并安装模型文件。成功后把角色标记为已安装并刷新列表。
+     */
+    suspend fun downloadModel(modelId: String): Boolean {
+        val repo = repository ?: return false
+        val manifest = _storeModels.value.find { it.id == modelId } ?: return false
+        if (manifest.remoteUrl.isNullOrBlank()) return false
+        if (repo.isInstalled(modelId)) {
+            markInstalled(modelId)
+            _downloadStates.update { it + (modelId to ModelDownloadState.Idle) }
+            return true
+        }
+        _downloadStates.update { it + (modelId to ModelDownloadState.Downloading(0f)) }
+        val result = repo.download(manifest) { progress ->
+            _downloadStates.update { it + (modelId to ModelDownloadState.Downloading(progress)) }
+        }
+        return result.fold(
+            onSuccess = {
+                _downloadStates.update { it + (modelId to ModelDownloadState.Idle) }
+                markInstalled(modelId)
+                true
+            },
+            onFailure = { error ->
+                _downloadStates.update {
+                    it + (modelId to ModelDownloadState.Failed(error.message ?: "下载失败"))
+                }
+                false
+            }
+        )
+    }
+
+    /** 删除已下载的模型文件并恢复为未安装 */
+    fun removeDownloadedModel(modelId: String): Boolean {
+        if (modelId == "hoshino") return false
+        val removed = repository?.remove(modelId) ?: false
+        if (!removed) return false
+        _storeModels.value = _storeModels.value.map {
+            if (it.id == modelId) it.copy(isInstalled = false) else it
+        }
+        _installedModels.value = _installedModels.value.filter { it.id != modelId }
+        if (_activeModel.value.id == modelId) {
+            _activeModel.value = _installedModels.value.firstOrNull { it.id == "hoshino" }
+                ?: _installedModels.value.firstOrNull()
+                ?: _activeModel.value
+        }
+        _downloadStates.update { it - modelId }
+        return true
+    }
+
+    private fun markInstalled(modelId: String) {
+        val updated = _storeModels.value.map {
+            if (it.id == modelId) it.copy(isInstalled = true) else it
+        }
+        _storeModels.value = updated
+        val target = updated.find { it.id == modelId } ?: return
+        if (_installedModels.value.none { it.id == modelId }) {
+            _installedModels.value = _installedModels.value + target
+        }
     }
 }

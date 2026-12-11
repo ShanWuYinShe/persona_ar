@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.persona.ar.data.model.PersonaModelManifest
+import com.persona.ar.character.loader.ModelDownloadState
 
 /**
  * 二游风格的纸片人图鉴与契约工坊弹窗
@@ -37,9 +38,11 @@ fun PersonaStoreDialog(
     activeModel: PersonaModelManifest?,
     installedModels: List<PersonaModelManifest>,
     storeModels: List<PersonaModelManifest>,
+    downloadStates: Map<String, ModelDownloadState> = emptyMap(),
     onDismiss: () -> Unit,
     onSwitchModel: (String) -> Unit,
-    onInstallModel: (String) -> Unit
+    onInstallModel: (String) -> Unit,
+    onRemoveModel: (String) -> Unit = {}
 ) {
     var selectedTab by remember { mutableIntStateOf(0) } // 0: 我的伙伴, 1: 契约工坊
     val borderColor = Color(0xFF281C38)
@@ -152,8 +155,10 @@ fun PersonaStoreDialog(
                         GamePersonaCard(
                             model = item,
                             isActive = isCurrentActive,
+                            downloadState = downloadStates[item.id],
                             onUseClick = { onSwitchModel(item.id) },
-                            onInstallClick = { onInstallModel(item.id) }
+                            onInstallClick = { onInstallModel(item.id) },
+                            onRemoveClick = { onRemoveModel(item.id) }
                         )
                     }
                 }
@@ -197,8 +202,10 @@ private fun GameStoreTab(
 private fun GamePersonaCard(
     model: PersonaModelManifest,
     isActive: Boolean,
+    downloadState: ModelDownloadState?,
     onUseClick: () -> Unit,
-    onInstallClick: () -> Unit
+    onInstallClick: () -> Unit,
+    onRemoveClick: () -> Unit
 ) {
     val borderColor = Color(0xFF281C38)
     val modelColor = try {
@@ -333,7 +340,27 @@ private fun GamePersonaCard(
                         )
                     }
                 }
+            } else if (downloadState is ModelDownloadState.Downloading) {
+                Box(
+                    modifier = Modifier
+                        .heightIn(min = 44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFFFFF3E0))
+                        .border(1.5.dp, Color(0xFFFF9800), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "下载中 " + (downloadState.progress * 100).toInt() + "%",
+                        color = Color(0xFFEF6C00),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Black,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             } else if (model.isInstalled) {
+                Column(horizontalAlignment = Alignment.End) {
                 Button(
                     onClick = onUseClick,
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7B61FF)),
@@ -352,6 +379,18 @@ private fun GamePersonaCard(
                     Spacer(modifier = Modifier.width(2.dp))
                     Text(text = "唤醒", fontSize = 11.sp, fontWeight = FontWeight.Black, maxLines = 1, softWrap = false)
                 }
+                if (model.remoteUrl != null) {
+                    Text(
+                        text = if (downloadState is ModelDownloadState.Failed) "下载失败 · 重试" else "已下载 · 删除",
+                        color = if (downloadState is ModelDownloadState.Failed) Color(0xFFD32F2F) else Color(0xFF8A7A9B),
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .padding(top = 4.dp)
+                            .clickable { onRemoveClick() }
+                    )
+                }
+                }
             } else {
                 Button(
                     onClick = onInstallClick,
@@ -369,7 +408,14 @@ private fun GamePersonaCard(
                         modifier = Modifier.size(14.dp)
                     )
                     Spacer(modifier = Modifier.width(2.dp))
-                    Text(text = "获取", fontSize = 11.sp, fontWeight = FontWeight.Black, maxLines = 1, softWrap = false)
+                    Text(
+                        text = if (downloadState is ModelDownloadState.Failed) "重试" else "下载 · " +
+                            String.format("%.1f", (model.remoteBytes / 1048576.0)) + "MB",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Black,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
         }

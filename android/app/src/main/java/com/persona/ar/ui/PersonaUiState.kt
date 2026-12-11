@@ -3,6 +3,7 @@ package com.persona.ar.ui
 import com.persona.ar.ar.ARSpatialAnchor
 import com.persona.ar.ar.ARTrackingStatus
 import com.persona.ar.character.CharacterVisualState
+import com.persona.ar.character.loader.ModelDownloadState
 import com.persona.ar.data.model.BubbleDisplayMode
 import com.persona.ar.data.model.ChatMessage
 import com.persona.ar.data.model.MemoryItem
@@ -32,6 +33,8 @@ data class PersonaUiState(
     val activeModel: PersonaModelManifest? = null,
     val installedModels: List<PersonaModelManifest> = emptyList(),
     val storeModels: List<PersonaModelManifest> = emptyList(),
+    /** 运行时模型下载状态，key 为角色 id */
+    val downloadStates: Map<String, ModelDownloadState> = emptyMap(),
     val isStoreOpen: Boolean = false,
     val previewModel: PersonaModelManifest? = null,
     // 对讲模式与气泡策略（设置中可调）

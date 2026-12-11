@@ -18,7 +18,10 @@
     "CC0",
     "清爽"
   ],
-  "isInstalled": true,
+  "isInstalled": false,
   "downloadsCount": 0,
-  "rating": 4.5
+  "rating": 4.5,
+  "remoteUrl": "https://github.com/ShanWuYinShe/persona_ar/releases/download/models-v1/vivi.glb",
+  "remoteSha256": "a0f6d624433d7087f367c023132308ea03d916b8e922b77ce82793d57dc40e2f",
+  "remoteBytes": 6867360
 }

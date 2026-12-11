@@ -232,6 +232,11 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
                 _uiState.update { it.copy(storeModels = store) }
             }
         }
+        viewModelScope.launch {
+            modelManager.downloadStates.collect { states ->
+                _uiState.update { it.copy(downloadStates = states) }
+            }
+        }
     }
 
     private fun playPersonaVoice(audioBase64: String?, fallbackText: String, emotion: EmotionType = EmotionType.NEUTRAL) {
@@ -1148,9 +1153,33 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun installModelFromStore(modelId: String) {
+        val manifest = modelManager.storeModels.value.find { it.id == modelId }
+        if (manifest?.remoteUrl != null) {
+            if (modelManager.isDownloaded(modelId)) {
+                persistCurrentSettings()
+                switchPersonaModel(modelId)
+                return
+            }
+            viewModelScope.launch {
+                val ok = modelManager.downloadModel(modelId)
+                if (ok) {
+                    persistCurrentSettings()
+                    switchPersonaModel(modelId)
+                } else {
+                    _uiState.update { it.copy(errorMessage = "模型下载失败，请检查网络后重试") }
+                }
+            }
+            return
+        }
         if (modelManager.installModelFromStore(modelId)) {
             persistCurrentSettings()
             switchPersonaModel(modelId)
+        }
+    }
+
+    fun removeDownloadedModel(modelId: String) {
+        if (modelManager.removeDownloadedModel(modelId)) {
+            persistCurrentSettings()
         }
     }
 

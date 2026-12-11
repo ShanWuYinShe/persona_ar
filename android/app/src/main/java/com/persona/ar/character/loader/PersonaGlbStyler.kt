@@ -24,7 +24,7 @@ object PersonaGlbStyler {
         manifest: PersonaModelManifest?
     ): ByteArray {
         if (manifest == null || manifest.id == "hoshino") {
-            return context.assets.open(assetPath).use { it.readBytes() }
+            return readModelBytes(context, assetPath, manifest)
         }
 
         val cacheDir = File(context.cacheDir, CACHE_DIR_NAME).apply { mkdirs() }
@@ -43,7 +43,7 @@ object PersonaGlbStyler {
                 .onFailure { Log.w(TAG, "读取缓存 GLB 失败，将重新生成: ${cacheFile.name}", it) }
         }
 
-        val baseBytes = context.assets.open(assetPath).use { it.readBytes() }
+        val baseBytes = readModelBytes(context, assetPath, manifest)
         val styledBytes = buildStyledGlbBytes(baseBytes, manifest)
         if (styledBytes != null) {
             runCatching {
@@ -57,6 +57,25 @@ object PersonaGlbStyler {
             return styledBytes
         }
         return baseBytes
+    }
+
+    /**
+     * 读取模型 GLB 原始字节：优先使用运行时下载到 `filesDir/models/<id>/figure.glb` 的文件，
+     * 不存在时回退到 APK assets（内置角色）。
+     */
+    private fun readModelBytes(
+        context: Context,
+        assetPath: String,
+        manifest: PersonaModelManifest?
+    ): ByteArray {
+        val id = manifest?.id
+        if (!id.isNullOrBlank()) {
+            val downloaded = ModelPackRepository.modelFile(context, id)
+            if (downloaded.isFile && downloaded.length() > 0L) {
+                return downloaded.readBytes()
+            }
+        }
+        return context.assets.open(assetPath).use { it.readBytes() }
     }
 
     private fun buildStyledGlbBytes(baseBytes: ByteArray, manifest: PersonaModelManifest): ByteArray? {

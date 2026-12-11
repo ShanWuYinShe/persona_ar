@@ -27,7 +27,13 @@ data class PersonaModelManifest(
     val tags: List<String> = emptyList(),
     val isInstalled: Boolean = true,
     @SerializedName("downloads_count") val downloadsCount: Int = 0,
-    val rating: Float = 5.0f
+    val rating: Float = 5.0f,
+    /** 运行时下载地址；为空表示模型随 APK 内置 */
+    val remoteUrl: String? = null,
+    /** 下载完成后校验的 SHA-256（小写十六进制）；为空则不校验 */
+    val remoteSha256: String? = null,
+    /** 期望字节数；0 表示不校验大小 */
+    val remoteBytes: Long = 0L
 )
 
 /**

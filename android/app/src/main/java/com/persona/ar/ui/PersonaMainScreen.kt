@@ -1014,6 +1014,7 @@ fun PersonaMainScreen(
                 activeModel = uiState.activeModel,
                 installedModels = uiState.installedModels,
                 storeModels = uiState.storeModels,
+                downloadStates = uiState.downloadStates,
                 onDismiss = { viewModel.setStoreOpen(false) },
                 onSwitchModel = { id ->
                     viewModel.switchPersonaModel(id)
@@ -1021,6 +1022,9 @@ fun PersonaMainScreen(
                 },
                 onInstallModel = { id ->
                     viewModel.installModelFromStore(id)
+                },
+                onRemoveModel = { id ->
+                    viewModel.removeDownloadedModel(id)
                 }
             )
         }
