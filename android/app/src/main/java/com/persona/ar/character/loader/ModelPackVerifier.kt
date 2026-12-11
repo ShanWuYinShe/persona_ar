@@ -14,6 +14,10 @@ object ModelPackVerifier {
     fun sha256Hex(digest: MessageDigest): String =
         digest.digest().joinToString("") { "%02x".format(it) }
 
+    /** 断点续传的 Range 请求头；无临时文件（tmpBytes<=0）时返回 null 表示整文件下载 */
+    fun rangeHeaderFor(tmpBytes: Long): String? =
+        if (tmpBytes > 0L) "bytes=$tmpBytes-" else null
+
     /** 大小校验；expected 为 0 时视为不校验 */
     fun sizeMatches(actual: Long, expected: Long): Boolean =
         expected <= 0L || actual == expected
