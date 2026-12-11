@@ -18,7 +18,10 @@
     "CC0",
     "发型样例"
   ],
-  "isInstalled": true,
+  "isInstalled": false,
   "downloadsCount": 0,
-  "rating": 4.5
+  "rating": 4.5,
+  "remoteUrl": "https://github.com/ShanWuYinShe/persona_ar/releases/download/models-v1/hair_sample_male.glb",
+  "remoteSha256": "032fc1554527a547871f261b476394a4fb8ff9f0fc662412aa582ef1c2c53474",
+  "remoteBytes": 6316796
 }

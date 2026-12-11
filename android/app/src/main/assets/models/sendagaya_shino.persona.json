@@ -18,7 +18,10 @@
     "CC0",
     "温柔"
   ],
-  "isInstalled": true,
+  "isInstalled": false,
   "downloadsCount": 0,
-  "rating": 4.5
+  "rating": 4.5,
+  "remoteUrl": "https://github.com/ShanWuYinShe/persona_ar/releases/download/models-v1/sendagaya_shino.glb",
+  "remoteSha256": "b9692c7db3317fc83e9eae7485c01be9dfbc80ec291e1d10d7309b24e3facef3",
+  "remoteBytes": 6658216
 }

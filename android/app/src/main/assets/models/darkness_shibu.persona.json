@@ -18,7 +18,10 @@
     "CC0",
     "沉稳"
   ],
-  "isInstalled": true,
+  "isInstalled": false,
   "downloadsCount": 0,
-  "rating": 4.5
+  "rating": 4.5,
+  "remoteUrl": "https://github.com/ShanWuYinShe/persona_ar/releases/download/models-v1/darkness_shibu.glb",
+  "remoteSha256": "be6114e428e445da255186f5f1933bea4af344a69d814c5f344623c10c549149",
+  "remoteBytes": 7361548
 }
