@@ -3,6 +3,7 @@ package com.persona.ar.character.loader
 import android.content.Context
 import android.util.Log
 import com.persona.ar.data.model.PersonaModelManifest
+import com.persona.ar.data.model.PersonaCatalogParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -25,6 +26,12 @@ class ModelPackRepository(
         private const val ROOT_DIR = "models"
         private const val FILE_NAME = "figure.glb"
         private const val TMP_NAME = "figure.glb.tmp"
+        private const val CATALOG_DIR = "model_pack"
+        private const val CATALOG_FILE = "catalog.json"
+
+        /** 远端角色目录（新增角色不需要发版 App） */
+        const val CATALOG_URL =
+            "https://github.com/ShanWuYinShe/persona_ar/releases/download/models-v1/catalog.json"
 
         fun modelFile(context: Context, id: String): File =
             File(File(context.filesDir, ROOT_DIR), "$id/$FILE_NAME")
@@ -41,6 +48,30 @@ class ModelPackRepository(
         return dirs.filter { it.isDirectory && File(it, FILE_NAME).let { f -> f.isFile && f.length() > 0L } }
             .map { it.name }
             .toSet()
+    }
+
+    /**
+     * 拉取远端角色目录；失败时回退到上次成功缓存，二者都不可用返回 null。
+     */
+    suspend fun fetchCatalog(): List<PersonaModelManifest>? = withContext(Dispatchers.IO) {
+        val cacheDir = File(context.filesDir, CATALOG_DIR).apply { mkdirs() }
+        val cacheFile = File(cacheDir, CATALOG_FILE)
+        runCatching {
+            val request = Request.Builder().url(CATALOG_URL).build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) error("HTTP ${response.code}")
+                val body = response.body?.string().orEmpty()
+                val catalog = PersonaCatalogParser.parse(body) ?: error("目录解析失败")
+                runCatching { cacheFile.writeText(body) }
+                catalog.models
+            }
+        }.getOrElse {
+            Log.w("ModelPack", "远端角色目录拉取失败，尝试缓存", it)
+            runCatching {
+                if (!cacheFile.isFile) null
+                else PersonaCatalogParser.parse(cacheFile.readText())?.models
+            }.getOrNull()
+        }
     }
 
     suspend fun download(

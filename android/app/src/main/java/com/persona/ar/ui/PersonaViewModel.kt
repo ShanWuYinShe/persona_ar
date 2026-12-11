@@ -121,6 +121,7 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
         setupSpace()
         setupSensors()
         setupModelManager()
+        viewModelScope.launch { modelManager.refreshRemoteCatalog() }
         observeServerReachability()
         loadInitialStatus()
         loadMemories()
