@@ -1,0 +1,24 @@
+{
+  "id": "victoria_rubin",
+  "name": "Victoria Rubin",
+  "author": "VRoid Project (pixiv Inc.)",
+  "version": "1.0.0",
+  "modelType": "GLTF_3D",
+  "modelAsset": "models/victoria_rubin/figure.glb",
+  "description": "优雅成熟的女士，举止从容温和。",
+  "previewColorHex": "#FF8E24AA",
+  "hairColorHex": "#4E342E",
+  "eyeColorHex": "#5E35B1",
+  "skirtColorHex": "#263238",
+  "defaultVoice": "zh-CN-XiaoyiNeural",
+  "greetingText": "你好，我是 Victoria Rubin，很高兴认识你。",
+  "tags": [
+    "3D模型",
+    "VRoid",
+    "CC0",
+    "优雅"
+  ],
+  "isInstalled": true,
+  "downloadsCount": 0,
+  "rating": 4.5
+}

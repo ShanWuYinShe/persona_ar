@@ -1,0 +1,24 @@
+{
+  "id": "sendagaya_shino",
+  "name": "Sendagaya Shino",
+  "author": "VRoid Project (pixiv Inc.)",
+  "version": "1.0.0",
+  "modelType": "GLTF_3D",
+  "modelAsset": "models/sendagaya_shino/figure.glb",
+  "description": "温柔安静的少女，给人平和亲近的感觉。",
+  "previewColorHex": "#FF26A69A",
+  "hairColorHex": "#795548",
+  "eyeColorHex": "#00897B",
+  "skirtColorHex": "#455A64",
+  "defaultVoice": "zh-CN-XiaoyiNeural",
+  "greetingText": "你好，我是 Shino，初次见面请多关照。",
+  "tags": [
+    "3D模型",
+    "VRoid",
+    "CC0",
+    "温柔"
+  ],
+  "isInstalled": true,
+  "downloadsCount": 0,
+  "rating": 4.5
+}

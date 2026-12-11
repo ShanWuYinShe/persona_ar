@@ -1,0 +1,24 @@
+{
+  "id": "sendagaya_shibu",
+  "name": "Sendagaya Shibu",
+  "author": "VRoid Project (pixiv Inc.)",
+  "version": "1.0.0",
+  "modelType": "GLTF_3D",
+  "modelAsset": "models/sendagaya_shibu/figure.glb",
+  "description": "活泼率直的少女，带着轻松明快的气息。",
+  "previewColorHex": "#FFFFCA28",
+  "hairColorHex": "#8D6E63",
+  "eyeColorHex": "#F9A825",
+  "skirtColorHex": "#EF5350",
+  "defaultVoice": "zh-CN-XiaoyiNeural",
+  "greetingText": "嗨！我是 Shibu，今天也要开开心心的！",
+  "tags": [
+    "3D模型",
+    "VRoid",
+    "CC0",
+    "活泼"
+  ],
+  "isInstalled": true,
+  "downloadsCount": 0,
+  "rating": 4.5
+}

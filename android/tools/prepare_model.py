@@ -9,6 +9,7 @@
   2. 删除 extensions.VRM（表情 / 弹簧骨 / MToon 定义，对 Filament 是死数据）。
   3. 可达性分析：删除不再被任何材质引用的 texture / image（自然剔除 Thumbnail 与 Shader_None* 等孤儿）。
   4. 重建 BIN chunk：只保留仍被 accessor / image 引用的 bufferView，紧凑排列并重新映射索引。
+  5. 将 primitive 级 morph targetNames 提升到 mesh 级 extras.targetNames（gltfio 1.81 从 mesh.extras.targetNames 读取 morph 名称）。
 
 仅依赖 Python 3 标准库。用法：python3 prepare_model.py <输入.vrm|.glb> <输出.glb>
 """
@@ -174,6 +175,22 @@ def transform(js, bin_):
     js["bufferViews"] = new_bvs
     if js.get("buffers"):
         js["buffers"][0]["byteLength"] = len(new_bin)
+
+    # 5. morph 名称位置提升：源 VRM 把名称写在 primitive.extras.targetNames，
+    #    但 gltfio 1.81 从 mesh.extras.targetNames 读取 morph 名称（FilamentAsset.getMorphTargetNames），
+    #    缺 mesh 级时返回等长 null 数组导致表情绑定失效。只补 mesh 级，不改 primitive 级；幂等不覆盖。
+    for mesh in js.get("meshes", []):
+        prims = mesh.get("primitives", [])
+        names = None
+        for pr in prims:
+            tn = (pr.get("extras") or {}).get("targetNames")
+            if tn:
+                names = tn
+                break
+        if names:
+            mesh.setdefault("extras", {})
+            if not mesh["extras"].get("targetNames"):
+                mesh["extras"]["targetNames"] = list(names)
     return bytes(new_bin)
 
 
