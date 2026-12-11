@@ -115,8 +115,7 @@ go run ./cmd/server
 ### 2. 下载预编译 APK（推荐）
 
 项目的 [GitHub Releases](../../releases) 提供每个正式版本（`v*` tag）的 Release APK：
-下载 `persona-ar-vX.Y.Z.apk` 直接安装即可（默认使用 Android 调试密钥签名，可正常安装；
-如需正式分发密钥请联系维护者）。
+下载 `persona-ar-vX.Y.Z.apk` 直接安装即可（签名方式与升级注意事项见下文「发布签名与版本升级」）。
 
 #### 发布签名与版本升级
 
