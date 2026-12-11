@@ -50,18 +50,16 @@ python3 android/tools/prepare_model.py "<源 .vrm>" "<产物 .glb>"
 
 说明：joints 为每个 skin 的关节数（本批每模型 3 个 skin，joint 数一致）；morph distinct 目标数为 Face 网格的去重 morph target 数（主要为 ALL_/BRW_/EYE_/MTH_ 表情/口型，具体见各批 report.json）。
 
-## 运行时下载（v2.3.13 起）
+## 运行时下载
 
-8 个角色模型已从 APK 内置改为运行时下载：
+8 个 CC0 角色模型按需下载，单模型体积约 5–7 MiB，来源均为 VRoid 官方样例（CC0）：
 
 - 模型包发布地址：GitHub Release `models-v1`（仓库公开）
 - 每个角色的 persona.json 带 remoteUrl / remoteSha256 / remoteBytes，客户端下载后校验 SHA-256 与字节数，再原子落盘到 filesDir/models/<id>/figure.glb
 - 下载与删除入口在「伙伴 → 契约工坊商城」：未安装显示「下载 · X MB」，已安装可删除
 
-### 体积优化
+### 模型处理
 
-原始 GLB 合计 113.51 MiB，优化后 51.46 MiB（-54.7%）：
-
-- 贴图 2048→1024，不透明贴图转 JPEG q88，法线与眼睛贴图保持原样
+- 贴图缩放至 1024，不透明贴图转 JPEG q88，法线与眼睛贴图保持原样
 - 几何按部位自适应精简：面部（带 41/39 个表情 morph）整网不动，手指 0.80、躯干/衣物 0.55、腿脚 0.50
 - 结构校验：joints 顺序、IBM、Face 顶点属性与 morph 目标逐值零差，扩展仍仅 KHR_materials_unlit

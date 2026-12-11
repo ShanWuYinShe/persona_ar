@@ -343,6 +343,7 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
             }
         }
         wsClient.onError = { err ->
+            android.util.Log.w("PersonaViewModel", "连麦通道异常: $err")
             rawStreamingText = ""
             val wasContinuous = _uiState.value.isContinuousActive
             if (wasContinuous) {
@@ -358,7 +359,7 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
                     isRecording = false,
                     micVolume = 0f,
                     errorMessage = if (wasContinuous || current.isLoading) {
-                        "连麦通道已中断：$err"
+                        "连接中断了，请再试一次"
                     } else {
                         current.errorMessage
                     }
@@ -1296,10 +1297,11 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
                     sendMessage(text)
                 }
             }.onFailure { err ->
+                android.util.Log.w("PersonaViewModel", "语音识别失败", err)
                 _uiState.update {
                     it.copy(
                         isLoading = false,
-                        errorMessage = "语音识别暂不可用：${err.message ?: "请检查网络或 ASR 配置"}"
+                        errorMessage = "语音识别暂时不可用，请稍后重试"
                     )
                 }
             }

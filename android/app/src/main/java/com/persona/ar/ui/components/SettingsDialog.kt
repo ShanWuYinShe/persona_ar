@@ -268,7 +268,7 @@ fun SettingsDialog(
                     }
                     Text(
                         text = when (selectedBubbleMode) {
-                            BubbleDisplayMode.PERSISTENT -> "• 常驻模式: 完整保留对白记录，方便回滚查阅"
+                            BubbleDisplayMode.PERSISTENT -> "• 常驻模式: 完整保留对白记录，方便随时回看"
                             BubbleDisplayMode.AUTO_FADE_OUT -> "• 5秒淡出: 播放结束5秒后自动隐去，视野干净不挡风景"
                             BubbleDisplayMode.HIDDEN -> "• 纯净模式: 零文字遮挡，完全凭借${partnerName}的神态动作与萌音交流"
                         },
@@ -287,7 +287,7 @@ fun SettingsDialog(
                 ) {
                     DisplayToggleRow(
                         title = "出画方位提示",
-                        subtitle = "伙伴被移出视野时，在屏幕正中央显示方向箭头与距离；不会再贴边被挡",
+                        subtitle = "伙伴被移出视野时，在屏幕正中央显示方向箭头与距离",
                         checked = currentShowDirectionHint,
                         onCheckedChange = onToggleDirectionHint
                     )
@@ -1079,13 +1079,6 @@ private fun ModelCreditsDialog(onDismiss: () -> Unit) {
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(12.dp))
-                Text(
-                    text = "CC0 来源汇总见 assets/models/CC0_SOURCES.md",
-                    color = Color(0xFF6B587B),
-                    fontSize = 11.sp,
-                    lineHeight = 16.sp
-                )
             }
         }
     }

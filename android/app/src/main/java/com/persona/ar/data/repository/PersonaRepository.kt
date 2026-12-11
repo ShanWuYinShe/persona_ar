@@ -1,5 +1,6 @@
 package com.persona.ar.data.repository
 
+import android.util.Log
 import com.persona.ar.data.api.ApiClient
 import com.persona.ar.data.model.ActionType
 import com.persona.ar.data.model.ChatRequest
@@ -45,47 +46,60 @@ class PersonaRepository {
             val healthResp = service.healthCheck()
             if (!healthResp.isSuccessful || healthResp.body() == null) {
                 _isServerReachable.value = false
+                Log.w("PersonaRepository", "服务端探测失败: HTTP ${healthResp.code()}")
                 return@withContext ServerProbeReport(
                     isOnline = false,
-                    summary = "服务端响应异常 (HTTP ${healthResp.code()})"
+                    summary = "暂时连不上，请检查网络或服务地址"
                 )
             }
             _isServerReachable.value = true
             val health = healthResp.body()!!
-            var llmPart = "LLM: ${health.llmMode}"
+            Log.w(
+                "PersonaRepository",
+                "服务端健康检查: version=${health.version} llmMode=${health.llmMode} " +
+                    "ttsProvider=${health.ttsProvider} asrProvider=${health.asrProvider}"
+            )
             var llmOk = true
             if (llmConfig != null) {
                 val llmResp = runCatching { service.testLLMConnection(llmConfig) }.getOrNull()
                 if (llmResp != null && llmResp.isSuccessful && llmResp.body() != null) {
                     val body = llmResp.body()!!
-                    llmPart = "LLM(${body.mode ?: health.llmMode}): 就绪 (${body.latencyMs}ms)"
+                    Log.w(
+                        "PersonaRepository",
+                        "LLM 连接正常: mode=${body.mode ?: health.llmMode} latencyMs=${body.latencyMs}"
+                    )
                 } else {
                     llmOk = false
-                    llmPart = "LLM 连接异常 (HTTP ${llmResp?.code() ?: 0})"
+                    Log.w(
+                        "PersonaRepository",
+                        "LLM 连接异常 (HTTP ${llmResp?.code() ?: 0})"
+                    )
                 }
             }
-            val asrPart = runCatching {
+            runCatching {
                 val asrResp = service.testASRConnection()
                 val asrMode = asrResp.body()?.mode
-                when {
-                    asrResp.isSuccessful && asrMode == "external" -> "ASR: external✓"
-                    asrResp.isSuccessful && asrMode == "heuristic-fallback" -> "ASR: fallback"
-                    asrResp.isSuccessful -> "ASR: ${asrMode ?: health.asrProvider}"
-                    else -> "ASR: ${health.asrProvider}!"
-                }
-            }.getOrDefault("ASR: ${health.asrProvider}")
+                Log.w(
+                    "PersonaRepository",
+                    "ASR 探测: successful=${asrResp.isSuccessful} " +
+                        "mode=${asrMode ?: health.asrProvider} httpCode=${asrResp.code()}"
+                )
+            }.onFailure { e ->
+                Log.w("PersonaRepository", "ASR 探测异常", e)
+            }
 
             ServerProbeReport(
                 isOnline = llmOk,
-                summary = "已连通 v${health.version.ifBlank { "2.x" }} · $llmPart · TTS: ${health.ttsProvider} · $asrPart",
+                summary = if (llmOk) "已连通" else "暂时连不上，请检查网络或服务地址",
                 llmMode = health.llmMode,
                 ttsProvider = health.ttsProvider
             )
         } catch (e: Exception) {
             _isServerReachable.value = false
+            Log.w("PersonaRepository", "服务端探测异常", e)
             ServerProbeReport(
                 isOnline = false,
-                summary = "无法连接服务器: ${e.message ?: "请检查地址与网络"}"
+                summary = "暂时连不上，请检查网络或服务地址"
             )
         }
     }
