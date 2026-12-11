@@ -8,7 +8,7 @@
 ```
 Cloudflare（AAAA ar.chaoset.com，proxied=true）
   └─ Authenticated Origin Pulls mTLS（zone: tls_client_auth=on）
-       └─ 2605:a141:2322:2623:1::70  [宿主 ipvlan_docker，external]
+       └─ <SERVER_IPV6>  [宿主 ipvlan_docker，external]
             └─ nginx :443（仅 IPv6，挂 cert/ 与 cloudflare-origin-pull.pem）
                  └─ persona-brain:8000（bridge 网络 edge，不 publish 端口）
                       └─ ./data:/app/data（TTS 缓存与长期记忆）
@@ -21,7 +21,7 @@ Cloudflare（AAAA ar.chaoset.com，proxied=true）
 ## 服务器前置（已具备，勿重复创建）
 
 - 目录：`/home/workuser/persona_ar/`（`deploy/` 与 `server/` 同级，compose 的 `build.context: ../server` 依赖该布局）。
-- 网络：`docker network inspect ipvlan_docker` 存在，IPv6 段 `2605:a141:2322:2623:1::/80`；本站固定 `::70`（已占用：::10 workwork、::20 chaoset、::30 ops、::40 media、::50 music、::60 game）。
+- 网络：`docker network inspect ipvlan_docker` 存在，IPv6 段 `<SERVER_IPV6>/80`；本站固定 `<SERVER_IPV6>`（已占用：<SERVER_IPV6> workwork、<SERVER_IPV6> chaoset、<SERVER_IPV6> ops、<SERVER_IPV6> media、<SERVER_IPV6> music、<SERVER_IPV6> game）。
 - 证书：`deploy/cert/cert.pem`、`deploy/cert/cert.key`（`*.chaoset.com` 通配源站证书，私钥 `chmod 600`）、`deploy/cert/cloudflare-origin-pull.pem`（CF Origin Pull CA）。证书与私钥只放在服务器，禁止提交仓库。
 - 配置：`deploy/.env`（从 `.env.example` 复制）。`deploy/cert/`、`deploy/data/`、`deploy/.env` 均被 `.gitignore` 排除。
 
@@ -53,7 +53,7 @@ ssh workwork-server 'chmod 600 /home/workuser/persona_ar/deploy/cert/cert.key'
 ssh workwork-server 'cd /home/workuser/persona_ar/deploy && cp .env.example .env'
 ```
 
-至少确认 `AR_DOMAIN=ar.chaoset.com`、`AR_IPV6=2605:a141:2322:2623:1::70`、`IMAGE_TAG`/`APP_VERSION`。真实 LLM/TTS key 只写服务器上的 `.env`，禁止入库。
+至少确认 `AR_DOMAIN=ar.chaoset.com`、`AR_IPV6=<SERVER_IPV6>`、`IMAGE_TAG`/`APP_VERSION`。真实 LLM/TTS key 只写服务器上的 `.env`，禁止入库。
 
 ### 4. 构建并启动
 
@@ -79,7 +79,7 @@ curl -sS -H "Authorization: Bearer $TOKEN" \
 ```bash
 cat ~/work/dogod/cf_token_and_cert/cf_account_token | ssh workwork-server 'read TOKEN
 curl -sS -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  --data '{"type":"AAAA","name":"ar","content":"2605:a141:2322:2623:1::70","proxied":true,"ttl":1}' \
+  --data '{"type":"AAAA","name":"ar","content":"<SERVER_IPV6>","proxied":true,"ttl":1}' \
   "https://api.cloudflare.com/client/v4/zones/dcb59c47a04d5ae1a35e014c867e2c65/dns_records" '
 ```
 
