@@ -65,6 +65,10 @@ jobs:
           if [ -n "${KEYSTORE_BASE64}" ]; then
             echo "${KEYSTORE_BASE64}" | base64 -d > "${RUNNER_TEMP}/android-release.jks"
             export ANDROID_KEYSTORE="${RUNNER_TEMP}/android-release.jks"
+            if [ -z "${ANDROID_KEYSTORE_PASSWORD}" ] || [ -z "${ANDROID_KEY_ALIAS}" ] || [ -z "${ANDROID_KEY_PASSWORD}" ]; then
+              echo "::error title=签名配置不完整::已配置 ANDROID_KEYSTORE_BASE64，但口令/别名缺失（ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS / ANDROID_KEY_PASSWORD 必须同时配置）"
+              exit 1
+            fi
             echo "使用固定签名密钥（来自 ANDROID_KEYSTORE_BASE64）"
           else
             echo "::warning title=未配置签名密钥::ANDROID_KEYSTORE_BASE64 为空，将回退 AGP debug 签名；该包无法覆盖升级之前的发布包"
