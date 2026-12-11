@@ -2,6 +2,7 @@ package com.persona.ar.character.loader
 
 import android.content.Context
 import com.persona.ar.data.model.PersonaModelManifest
+import com.persona.ar.data.model.PersonaCatalogMerger
 import com.persona.ar.data.model.PersonaModelType
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -255,6 +256,25 @@ class PersonaModelManager(private val context: Context? = null) {
     /** 该角色是否为「需要运行时下载」的模型 */
     fun isRemoteModel(modelId: String): Boolean =
         _storeModels.value.find { it.id == modelId }?.remoteUrl != null
+
+    /**
+     * 拉取远端角色目录并合并到商城列表。返回新增角色数量（失败返回 0）。
+     */
+    suspend fun refreshRemoteCatalog(): Int {
+        val repo = repository ?: return 0
+        val remote = repo.fetchCatalog() ?: return 0
+        val before = _storeModels.value
+        val merged = PersonaCatalogMerger.merge(before, remote).map { manifest ->
+            if (manifest.remoteUrl != null) {
+                manifest.copy(isInstalled = repo.isInstalled(manifest.id))
+            } else {
+                manifest
+            }
+        }
+        _storeModels.value = merged
+        _installedModels.value = merged.filter { it.isInstalled }
+        return (merged.size - before.size).coerceAtLeast(0)
+    }
 
     fun isDownloaded(modelId: String): Boolean = repository?.isInstalled(modelId) == true
 
