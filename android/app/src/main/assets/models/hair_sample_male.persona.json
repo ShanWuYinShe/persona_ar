@@ -1,0 +1,24 @@
+{
+  "id": "hair_sample_male",
+  "name": "HairSample Male",
+  "author": "VRoid Project (pixiv Inc.)",
+  "version": "1.0.0",
+  "modelType": "GLTF_3D",
+  "modelAsset": "models/hair_sample_male/figure.glb",
+  "description": "用于展示发型的男性样例角色，造型干净利落。",
+  "previewColorHex": "#FF66BB6A",
+  "hairColorHex": "#212121",
+  "eyeColorHex": "#43A047",
+  "skirtColorHex": "#263238",
+  "defaultVoice": "zh-CN-XiaoyiNeural",
+  "greetingText": "你好，我是 HairSample Male，很高兴认识你。",
+  "tags": [
+    "3D模型",
+    "VRoid",
+    "CC0",
+    "发型样例"
+  ],
+  "isInstalled": true,
+  "downloadsCount": 0,
+  "rating": 4.5
+}

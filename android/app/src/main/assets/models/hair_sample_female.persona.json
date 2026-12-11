@@ -1,0 +1,24 @@
+{
+  "id": "hair_sample_female",
+  "name": "HairSample Female",
+  "author": "VRoid Project (pixiv Inc.)",
+  "version": "1.0.0",
+  "modelType": "GLTF_3D",
+  "modelAsset": "models/hair_sample_female/figure.glb",
+  "description": "用于展示发型的女性样例角色，造型清新自然。",
+  "previewColorHex": "#FF42A5F5",
+  "hairColorHex": "#6D4C41",
+  "eyeColorHex": "#1E88E5",
+  "skirtColorHex": "#90CAF9",
+  "defaultVoice": "zh-CN-XiaoyiNeural",
+  "greetingText": "你好呀，我是 HairSample Female，今天想试试什么造型？",
+  "tags": [
+    "3D模型",
+    "VRoid",
+    "CC0",
+    "发型样例"
+  ],
+  "isInstalled": true,
+  "downloadsCount": 0,
+  "rating": 4.5
+}

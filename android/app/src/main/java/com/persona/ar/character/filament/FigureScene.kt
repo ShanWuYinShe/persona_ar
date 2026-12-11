@@ -417,7 +417,8 @@ class FigureScene(
         if (faces != null && boundFaces != null) {
             for (entity in a.getRenderableEntities()) {
                 if (entity in boundFaces) continue
-                val names = runCatching { a.getMorphTargetNames(entity) }.getOrNull() ?: continue
+                val rawNames = runCatching { a.getMorphTargetNames(entity) }.getOrNull() ?: continue
+                val names = rawNames.filterNotNull().filter { it.isNotBlank() }.toTypedArray()
                 if (names.isEmpty() || names.none { it.contains("Fcl_") }) {
                     boundFaces.add(entity)
                     continue
@@ -425,7 +426,8 @@ class FigureScene(
                 val rci = rcm.getInstance(entity)
                 if (rci == 0) continue
                 boundFaces.add(entity)
-                faces.add(FaceRenderable(rci, FaceRig(names), FloatArray(names.size)))
+                runCatching { faces.add(FaceRenderable(rci, FaceRig(names), FloatArray(names.size))) }
+                    .onFailure { android.util.Log.w(TAG, "create FaceRig failed for entity=$entity", it) }
             }
         }
         val allMeshesBound = r.meshNodes.all { mesh ->

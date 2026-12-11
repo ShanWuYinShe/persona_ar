@@ -1,0 +1,24 @@
+{
+  "id": "darkness_shibu",
+  "name": "Darkness Shibu",
+  "author": "VRoid Project (pixiv Inc.)",
+  "version": "1.0.0",
+  "modelType": "GLTF_3D",
+  "modelAsset": "models/darkness_shibu/figure.glb",
+  "description": "沉稳安静的少女，自带内敛而有分量的气场。",
+  "previewColorHex": "#FF5C6BC0",
+  "hairColorHex": "#263238",
+  "eyeColorHex": "#3949AB",
+  "skirtColorHex": "#1A237E",
+  "defaultVoice": "zh-CN-XiaoyiNeural",
+  "greetingText": "你好，我是 Darkness Shibu，欢迎来到这里。",
+  "tags": [
+    "3D模型",
+    "VRoid",
+    "CC0",
+    "沉稳"
+  ],
+  "isInstalled": true,
+  "downloadsCount": 0,
+  "rating": 4.5
+}

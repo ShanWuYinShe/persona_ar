@@ -1,0 +1,24 @@
+{
+  "id": "sakurada_fumiriya",
+  "name": "Sakurada Fumiriya",
+  "author": "VRoid Project (pixiv Inc.)",
+  "version": "1.0.0",
+  "modelType": "GLTF_3D",
+  "modelAsset": "models/sakurada_fumiriya/figure.glb",
+  "description": "柔和细腻的气质少女，神态安然亲切。",
+  "previewColorHex": "#FFF06292",
+  "hairColorHex": "#A1887F",
+  "eyeColorHex": "#EC407A",
+  "skirtColorHex": "#F8BBD0",
+  "defaultVoice": "zh-CN-XiaoyiNeural",
+  "greetingText": "你好呀，我是 Fumiriya，很高兴见到你。",
+  "tags": [
+    "3D模型",
+    "VRoid",
+    "CC0",
+    "柔和"
+  ],
+  "isInstalled": true,
+  "downloadsCount": 0,
+  "rating": 4.5
+}

@@ -1,0 +1,24 @@
+{
+  "id": "vivi",
+  "name": "Vivi",
+  "author": "VRoid Project (pixiv Inc.)",
+  "version": "1.0.0",
+  "modelType": "GLTF_3D",
+  "modelAsset": "models/vivi/figure.glb",
+  "description": "清爽利落的少女，气质干练而亲切。",
+  "previewColorHex": "#FFFF7043",
+  "hairColorHex": "#5D4037",
+  "eyeColorHex": "#6D4C41",
+  "skirtColorHex": "#37474F",
+  "defaultVoice": "zh-CN-XiaoyiNeural",
+  "greetingText": "你好呀，我是 Vivi，今天也一起加油吧！",
+  "tags": [
+    "3D模型",
+    "VRoid",
+    "CC0",
+    "清爽"
+  ],
+  "isInstalled": true,
+  "downloadsCount": 0,
+  "rating": 4.5
+}
