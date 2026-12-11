@@ -10,6 +10,9 @@
   3. 可达性分析：删除不再被任何材质引用的 texture / image（自然剔除 Thumbnail 与 Shader_None* 等孤儿）。
   4. 重建 BIN chunk：只保留仍被 accessor / image 引用的 bufferView，紧凑排列并重新映射索引。
   5. 将 primitive 级 morph targetNames 提升到 mesh 级 extras.targetNames（gltfio 1.81 从 mesh.extras.targetNames 读取 morph 名称）。
+  6. VRM 1.0（VRMC_vrm）：删除 extensionsUsed/extensionsRequired 里所有 VRMC_ 前缀项及顶层/材质/节点/primitive 上的 VRMC_* 扩展对象（如 VRMC_materials_mtoon、VRMC_node_constraint、VRMC_springBone），避免 Filament 判为未知扩展。
+  7. VRM 1.0 骨骼重命名：按 VRMC_vrm.humanoid.humanBones 的 node 索引，把节点名改成 App 别名表的第一别名（J_Bip_C_Hips / J_Bip_L_UpperArm / J_Bip_R_Foot 等，见 GltfRigParser），使 Blender 风格节点名（upper_arm.L 等）也能命中。
+  8. VRM 1.0 表情映射：按 VRMC_vrm.expressions.preset 的 morphTargetBinds (node,index) 找目标 morph，写成 Face.M_F00_000_00_Fcl_<App键> 形式（如 Fcl_MTH_A / Fcl_EYE_Close）并放入 mesh 级 extras.targetNames（复用第 5 步的 mesh 级位置）；源 mesh 已自带 Fcl_ 名称的 morph 原样保留，未映射者写 Fcl_EXTRA_<i>。
 
 仅依赖 Python 3 标准库。用法：python3 prepare_model.py <输入.vrm|.glb> <输出.glb>
 """
@@ -63,6 +66,172 @@ def for_each_texture_ref(node, fn):
     elif isinstance(node, list):
         for x in node:
             for_each_texture_ref(x, fn)
+
+
+# VRM 1.0 humanoid 骨名 -> App 规范名（GltfRigParser.humanoidAliases 每行的第一别名）
+VRM1_HUMANOID_BONE_NAMES = {
+    "hips": "J_Bip_C_Hips",
+    "spine": "J_Bip_C_Spine",
+    "chest": "J_Bip_C_Chest",
+    "upperChest": "J_Bip_C_UpperChest",
+    "neck": "J_Bip_C_Neck",
+    "head": "J_Bip_C_Head",
+    "leftShoulder": "J_Bip_L_Shoulder",
+    "leftUpperArm": "J_Bip_L_UpperArm",
+    "leftLowerArm": "J_Bip_L_LowerArm",
+    "leftHand": "J_Bip_L_Hand",
+    "rightShoulder": "J_Bip_R_Shoulder",
+    "rightUpperArm": "J_Bip_R_UpperArm",
+    "rightLowerArm": "J_Bip_R_LowerArm",
+    "rightHand": "J_Bip_R_Hand",
+    "leftUpperLeg": "J_Bip_L_UpperLeg",
+    "leftLowerLeg": "J_Bip_L_LowerLeg",
+    "leftFoot": "J_Bip_L_Foot",
+    "rightUpperLeg": "J_Bip_R_UpperLeg",
+    "rightLowerLeg": "J_Bip_R_LowerLeg",
+    "rightFoot": "J_Bip_R_Foot",
+}
+
+# VRM 1.0 expressions.preset 名 -> App morph 键（FaceRig 用 substringAfterLast("Fcl_") 取键）。
+# happy/angry/sad/relaxed/surprised 在 VRM0 里同时对应 ALL_ 复合形变与 MTH_ 口型两层 morph；
+# FaceRig 预设只读 BRW_/EYE_/MTH_/HA_ 系列、从不读 ALL_*，故单个 VRM1 preset 目标只写 MTH_* 主键；
+# 源文件已有 ALL_* 等独立 Fcl 目标时由 apply_vrm1_morph_names 的「原样保留」分支保住，不丢层。
+VRM1_PRESET_MORPH_KEYS = {
+    "blink": "EYE_Close",
+    "blinkLeft": "EYE_Close_L",
+    "blinkRight": "EYE_Close_R",
+    "aa": "MTH_A",
+    "ih": "MTH_I",
+    "ou": "MTH_U",
+    "ee": "MTH_E",
+    "oh": "MTH_O",
+    "happy": "MTH_Joy",
+    "angry": "MTH_Angry",
+    "sad": "MTH_Sorrow",
+    "relaxed": "MTH_Fun",
+    "surprised": "MTH_Surprised",
+    "neutral": "MTH_Neutral",
+    "lookUp": "EYE_LookUp",
+    "lookDown": "EYE_LookDown",
+    "lookLeft": "EYE_LookLeft",
+    "lookRight": "EYE_LookRight",
+}
+
+# 处理顺序：具体预设（blinkLeft/blinkRight）优先于泛化预设（blink），避免泛化名先占住单侧眨眼 morph；
+# 泛化 blink 只填尚未被单侧预设占用的绑定（FaceRig 的 WINK 预设读 EYE_Close_R/EYE_Close_L）。
+_VRM1_PRESET_ORDER = ["blinkLeft", "blinkRight", "blink", "aa", "ih", "ou", "ee", "oh",
+                      "happy", "angry", "sad", "relaxed", "surprised", "neutral",
+                      "lookUp", "lookDown", "lookLeft", "lookRight"]
+
+# 源 mesh 已有 morph 名（无预设绑定）-> App 键的显式同义表（键为源名小写去非字母数字后的规范化形式）。
+# eye_close 是双眼形变（区别于 blink_L/blink_R 单侧），无任何 preset 绑定它；FaceRig 眨眼只认 EYE_Close 单键，
+# 不映射它 Seed-san 眨眼便无键可用，故显式映射；若该键已被其他 morph 占用，则加 _Alt 后缀（不静默丢弃）。仅此一项，不做猜测式模糊匹配。
+_VRM1_EXISTING_NAME_KEYS = {"eyeclose": "EYE_Close"}
+
+_VRM1_MORPH_PREFIX = "Face.M_F00_000_00_Fcl_"
+
+
+def apply_vrm1_bone_names(js, vrmc):
+    """按 VRMC_vrm.humanoid.humanBones 把对应节点改名为 App 规范骨名；源文件缺该骨（如 upperChest）时跳过。"""
+    bones = (vrmc.get("humanoid") or {}).get("humanBones") or {}
+    nodes = js.get("nodes", [])
+    for bone, canonical in VRM1_HUMANOID_BONE_NAMES.items():
+        entry = bones.get(bone)
+        if entry is None:
+            continue
+        node_idx = entry.get("node") if isinstance(entry, dict) else entry
+        assert isinstance(node_idx, int) and not isinstance(node_idx, bool) and 0 <= node_idx < len(nodes), \
+            "VRM1 humanBones[%s] node 索引无效: %r" % (bone, entry)
+        nodes[node_idx]["name"] = canonical
+
+
+def apply_vrm1_morph_names(js, vrmc):
+    """按 VRMC_vrm.expressions.preset 的 morphTargetBinds 写 mesh 级 extras.targetNames（Fcl_ 形式）。
+
+    优先级：源名已含 Fcl_ 且键非空 -> 原样保留（保住 ALL_/BRW_/EYE_/MTH_/HA_ 分层）；
+    否则取 preset 绑定映射；再否则查显式同义表；最后写 Fcl_EXTRA_<index> 避免空名。
+    bind 定位不到 mesh/morph 时直接断言失败（不静默降级成假通过）。
+    """
+    preset = ((vrmc.get("expressions") or {}).get("preset") or {})
+    bind_map = {}
+    for preset_name in _VRM1_PRESET_ORDER:
+        for bind in (preset.get(preset_name) or {}).get("morphTargetBinds") or []:
+            node_idx, morph_idx = bind.get("node"), bind.get("index")
+            if not isinstance(node_idx, int) or not isinstance(morph_idx, int):
+                continue
+            bind_map.setdefault((node_idx, morph_idx), VRM1_PRESET_MORPH_KEYS[preset_name])
+    nodes = js.get("nodes", [])
+    meshes = js.get("meshes", [])
+    mesh_nodes = {}
+    for ni, node in enumerate(nodes):
+        if "mesh" in node:
+            mesh_nodes.setdefault(node["mesh"], []).append(ni)
+
+    def mesh_target_count(mesh_idx):
+        return max((len(pr.get("targets") or []) for pr in meshes[mesh_idx].get("primitives", [])), default=0)
+
+    for (node_idx, morph_idx), key in bind_map.items():
+        assert 0 <= node_idx < len(nodes) and "mesh" in nodes[node_idx], \
+            "VRM1 expressions bind 节点 %d 无 mesh，无法定位 morph %d (%s)" % (node_idx, morph_idx, key)
+        mesh_idx = nodes[node_idx]["mesh"]
+        assert 0 <= mesh_idx < len(meshes) and morph_idx < mesh_target_count(mesh_idx), \
+            "VRM1 expressions bind morph 索引 %d 超出 mesh %d 的 target 数 (%s)" % (morph_idx, mesh_idx, key)
+
+    for mi, mesh in enumerate(meshes):
+        prims = mesh.get("primitives", [])
+        count = mesh_target_count(mi)
+        if not count:
+            continue
+        existing = (mesh.get("extras") or {}).get("targetNames")
+        if not existing:
+            for pr in prims:
+                existing = (pr.get("extras") or {}).get("targetNames")
+                if existing:
+                    break
+        existing = list(existing) if existing else []
+        names = []
+        for idx in range(count):
+            cur = existing[idx] if idx < len(existing) else None
+            if cur and "Fcl_" in cur and cur.rsplit("Fcl_", 1)[1]:
+                names.append(cur)
+                continue
+            mapped = None
+            for ni in mesh_nodes.get(mi, []):
+                mapped = bind_map.get((ni, idx))
+                if mapped:
+                    break
+            if mapped:
+                names.append(_VRM1_MORPH_PREFIX + mapped)
+                continue
+            if cur:
+                norm = "".join(ch for ch in cur.lower() if ch.isalnum())
+                syn = _VRM1_EXISTING_NAME_KEYS.get(norm)
+                if syn:
+                    taken = {n.rsplit("Fcl_", 1)[1] for n in names if "Fcl_" in n}
+                    names.append(_VRM1_MORPH_PREFIX + (syn + "_Alt" if syn in taken else syn))
+                    continue
+            names.append("%sEXTRA_%d" % (_VRM1_MORPH_PREFIX, idx))
+        mesh.setdefault("extras", {})["targetNames"] = names
+
+
+def strip_vrmc_extensions(obj):
+    """递归删除所有对象 extensions 字典里的 VRMC_* 键；仅当因删除而变空时才删 extensions 本身。
+
+    VRM0 文件不含 VRMC_ 键，故本函数对其为空操作（输出不变）。
+    """
+    if isinstance(obj, dict):
+        ext = obj.get("extensions")
+        if isinstance(ext, dict):
+            dead = [k for k in ext if k.startswith("VRMC_")]
+            for k in dead:
+                del ext[k]
+            if dead and not ext:
+                del obj["extensions"]
+        for v in list(obj.values()):
+            strip_vrmc_extensions(v)
+    elif isinstance(obj, list):
+        for x in obj:
+            strip_vrmc_extensions(x)
 
 
 def transform(js, bin_):
@@ -119,9 +288,17 @@ def transform(js, bin_):
         if not top_ext:
             del js["extensions"]
 
+    # 2b. VRM 1.0（VRMC_vrm）：先用其 humanoid/expressions 改名（必须在剥离扩展之前读取），
+    #     再递归剥离所有 VRMC_* 扩展对象（顶层/material/node/primitive）；VRM0 文件无 VRMC_vrm，整段为空操作。
+    vrmc = top_ext.get("VRMC_vrm") if top_ext else None
+    if vrmc:
+        apply_vrm1_bone_names(js, vrmc)
+        apply_vrm1_morph_names(js, vrmc)
+    strip_vrmc_extensions(js)
+
     for key in ("extensionsUsed", "extensionsRequired"):
         if key in js:
-            lst = [e for e in js[key] if e != "VRM"]
+            lst = [e for e in js[key] if e != "VRM" and not e.startswith("VRMC_")]
             if not any_unlit_left:
                 lst = [e for e in lst if e != "KHR_materials_unlit"]
             if lst:
@@ -205,6 +382,21 @@ def verify(path):
     assert not bad, "仍有非眼睛材质带 unlit: %s" % bad
     assert "VRM" not in js.get("extensionsUsed", []), "extensionsUsed 仍含 VRM"
     assert "VRM" not in js.get("extensions", {}), "顶层 VRM 扩展仍存在"
+    assert not any(e.startswith("VRMC_") for e in js.get("extensionsUsed", [])), "extensionsUsed 仍含 VRMC_ 扩展"
+    assert not any(e.startswith("VRMC_") for e in js.get("extensionsRequired", [])), "extensionsRequired 仍含 VRMC_ 扩展"
+    assert not any(k.startswith("VRMC_") for k in js.get("extensions", {})), "顶层 VRMC_ 扩展仍存在"
+
+    def _has_vrmc_ext(o):
+        if isinstance(o, dict):
+            ext = o.get("extensions")
+            if isinstance(ext, dict) and any(k.startswith("VRMC_") for k in ext):
+                return True
+            return any(_has_vrmc_ext(v) for v in o.values())
+        if isinstance(o, list):
+            return any(_has_vrmc_ext(x) for x in o)
+        return False
+
+    assert not _has_vrmc_ext(js), "仍有 VRMC_ 扩展残留（material/node/primitive 等）"
     assert not any(im.get("name") == "Thumbnail" for im in js.get("images", [])), "Thumbnail 未删除"
     nbv = len(js["bufferViews"])
     for a in js.get("accessors", []):
@@ -250,6 +442,14 @@ def main():
                   "modificationPermissionName", "licenseName", "otherLicenseUrl"):
             if k in meta:
                 print("  %s: %s" % (k, meta[k]))
+
+    # VRM 1.0 许可证：同理从 VRMC_vrm.meta 原样读出（authors/creditNotation 等）供操作者核对
+    meta1 = (js.get("extensions", {}).get("VRMC_vrm") or {}).get("meta", {})
+    if meta1:
+        print("[源文件 VRMC_vrm meta 许可证字段]")
+        for k in ("name", "authors", "creditNotation", "licenseUrl", "version"):
+            if k in meta1:
+                print("  %s: %s" % (k, meta1[k]))
 
     summary("变换前", js, len(open(src, "rb").read()))
     new_bin = transform(js, bin_)
