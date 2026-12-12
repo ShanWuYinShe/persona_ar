@@ -23,6 +23,10 @@ type Config struct {
 	TTSEdgeFormat string
 	TTSEnabled    bool
 	TTSVoice      string
+	// TTSVoiceMale 未知人设且 gender=male 时的默认音色（TTS_VOICE_MALE）
+	TTSVoiceMale string
+	// TTSVoiceFemale 未知人设且 gender 非 male 时的默认音色（TTS_VOICE_FEMALE）
+	TTSVoiceFemale string
 
 	// ===== OpenAI 兼容 /audio/speech 配置（可选，TTS_PROVIDER=openai 时生效）=====
 	TTSBaseURL     string
@@ -46,6 +50,8 @@ func LoadConfig() *Config {
 	llmModel := getEnv("LLM_MODEL", "gpt-4o-mini")
 	ttsEnabled := getEnvBool("TTS_ENABLED", true)
 	ttsVoice := getEnv("TTS_VOICE", "zh-CN-XiaoyiNeural")
+	ttsVoiceMale := getEnv("TTS_VOICE_MALE", "zh-CN-YunxiNeural")
+	ttsVoiceFemale := getEnv("TTS_VOICE_FEMALE", "zh-CN-XiaoyiNeural")
 	ttsProvider := strings.ToLower(getEnv("TTS_PROVIDER", "edge"))
 	ttsProxy := getEnv("TTS_PROXY", "")
 	ttsEdgeFormat := getEnv("TTS_EDGE_FORMAT", "mp3-hq")
@@ -67,6 +73,8 @@ func LoadConfig() *Config {
 		TTSEdgeFormat:  ttsEdgeFormat,
 		TTSEnabled:     ttsEnabled,
 		TTSVoice:       ttsVoice,
+		TTSVoiceMale:   ttsVoiceMale,
+		TTSVoiceFemale: ttsVoiceFemale,
 		TTSBaseURL:     ttsBaseURL,
 		TTSAPIKey:      ttsAPIKey,
 		TTSModel:       ttsModel,

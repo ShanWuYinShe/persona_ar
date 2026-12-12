@@ -348,6 +348,21 @@ func (e *Engine) prepareTurnSnapshot(userID, personaID string) (PersonaDefinitio
 	return persona, state.clone()
 }
 
+// resolveRequestVoice 按契约优先级解析本次请求应使用的音色（见 tts.ResolveVoice）：
+// 显式合法的请求 voice > 注册表人设 Voice > 性别默认音色。只在以下两种情况把人设音色
+// 作为第二优先级传入：请求未指定 personaID（沿用解析后人设的现状）或请求 personaID 在注册表内；
+// 请求指定了注册表外的 personaID 时传空，避免解析回退的人设音色盖掉 gender 默认值。
+func resolveRequestVoice(requestedPersonaID string, resolved PersonaDefinition, voice, gender string) string {
+	personaVoice := ""
+	requested := strings.TrimSpace(requestedPersonaID)
+	if requested == "" {
+		personaVoice = resolved.Voice
+	} else if _, ok := PersonaRegistry[requested]; ok {
+		personaVoice = resolved.Voice
+	}
+	return tts.ResolveVoice(voice, gender, personaVoice)
+}
+
 func moodForEmotion(emotion model.EmotionType) string {
 	switch emotion {
 	case model.EmotionJoy:
@@ -388,6 +403,12 @@ func (e *Engine) ChatContext(ctx context.Context, userID, message string) (*mode
 }
 
 func (e *Engine) ChatWithPersona(ctx context.Context, userID, personaID, message string) (*model.ChatResponse, error) {
+	return e.ChatWithPersonaVoice(ctx, userID, personaID, message, "", "")
+}
+
+// ChatWithPersonaVoice 在 ChatWithPersona 基础上支持请求级 voice/gender：
+// voice 合法时优先使用，否则依次回退人设音色与性别默认音色（见 resolveRequestVoice）。
+func (e *Engine) ChatWithPersonaVoice(ctx context.Context, userID, personaID, message, voice, gender string) (*model.ChatResponse, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -396,6 +417,7 @@ func (e *Engine) ChatWithPersona(ctx context.Context, userID, personaID, message
 	}
 
 	persona, stateSnap := e.prepareTurnSnapshot(userID, personaID)
+	resolvedVoice := resolveRequestVoice(personaID, persona, voice, gender)
 
 	if client := llm.DefaultManager.GetClient(); client != nil {
 		res, err := e.callLLM(ctx, client, persona, stateSnap, message)
@@ -403,7 +425,7 @@ func (e *Engine) ChatWithPersona(ctx context.Context, userID, personaID, message
 			return nil, ctx.Err()
 		}
 		if err == nil && strings.TrimSpace(res) != "" {
-			return e.commitLLMResponse(ctx, userID, persona, message, res, true, "")
+			return e.commitLLMResponse(ctx, userID, persona, message, res, true, "", resolvedVoice)
 		}
 		if err != nil {
 			log.Printf("[LLM Fallback] API error: %v, falling back to heuristic engine", err)
@@ -413,7 +435,7 @@ func (e *Engine) ChatWithPersona(ctx context.Context, userID, personaID, message
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return e.heuristicChat(ctx, userID, persona, message)
+	return e.heuristicChat(ctx, userID, persona, message, resolvedVoice)
 }
 
 func (e *Engine) ChatStream(userID, message string, onChunk func(string)) (*model.ChatResponse, error) {
@@ -421,6 +443,12 @@ func (e *Engine) ChatStream(userID, message string, onChunk func(string)) (*mode
 }
 
 func (e *Engine) ChatStreamWithPersona(ctx context.Context, userID, personaID, message string, onChunk func(string)) (*model.ChatResponse, error) {
+	return e.ChatStreamWithPersonaVoice(ctx, userID, personaID, message, "", "", onChunk)
+}
+
+// ChatStreamWithPersonaVoice 是 ChatStreamWithPersona 的请求级音色版本，供连麦
+// WebSocket 通道把连接 query 里的 voice/gender 透传到每轮合成（解析规则同 Chat）。
+func (e *Engine) ChatStreamWithPersonaVoice(ctx context.Context, userID, personaID, message, voice, gender string, onChunk func(string)) (*model.ChatResponse, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -429,6 +457,7 @@ func (e *Engine) ChatStreamWithPersona(ctx context.Context, userID, personaID, m
 	}
 
 	persona, stateSnap := e.prepareTurnSnapshot(userID, personaID)
+	resolvedVoice := resolveRequestVoice(personaID, persona, voice, gender)
 
 	if client := llm.DefaultManager.GetClient(); client != nil {
 		var rawBuilder strings.Builder
@@ -454,7 +483,7 @@ func (e *Engine) ChatStreamWithPersona(ctx context.Context, userID, personaID, m
 			if rem := filter.Flush(); rem != "" && onChunk != nil {
 				onChunk(rem)
 			}
-			return e.commitLLMResponse(ctx, userID, persona, message, rawBuilder.String(), true, "")
+			return e.commitLLMResponse(ctx, userID, persona, message, rawBuilder.String(), true, "", resolvedVoice)
 		}
 		if err != nil {
 			log.Printf("[LLM Fallback Stream] API error: %v, falling back to heuristic engine", err)
@@ -464,7 +493,7 @@ func (e *Engine) ChatStreamWithPersona(ctx context.Context, userID, personaID, m
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	resp, err := e.heuristicChat(ctx, userID, persona, message)
+	resp, err := e.heuristicChat(ctx, userID, persona, message, resolvedVoice)
 	if err != nil {
 		return nil, err
 	}
@@ -474,7 +503,7 @@ func (e *Engine) ChatStreamWithPersona(ctx context.Context, userID, personaID, m
 	return resp, nil
 }
 
-func (e *Engine) heuristicChat(ctx context.Context, userID string, persona PersonaDefinition, message string) (*model.ChatResponse, error) {
+func (e *Engine) heuristicChat(ctx context.Context, userID string, persona PersonaDefinition, message string, voice string) (*model.ChatResponse, error) {
 	msg := strings.ToLower(strings.TrimSpace(message))
 	affinityDelta := 1
 	mood := ""
@@ -679,7 +708,7 @@ func (e *Engine) heuristicChat(ctx context.Context, userID string, persona Perso
 	e.saveToDiskLocked()
 	e.mu.Unlock()
 
-	audioBase64 := tts.DefaultSynthesizer.SynthesizeContext(ctx, text, persona.Voice, emotion, currAffinity)
+	audioBase64 := tts.DefaultSynthesizer.SynthesizeContext(ctx, text, voice, emotion, currAffinity)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -717,9 +746,15 @@ func (e *Engine) Touch(userID string, part model.TouchPart) (*model.TouchRespons
 }
 
 func (e *Engine) TouchWithPersona(userID, personaID string, part model.TouchPart) (*model.TouchResponse, error) {
+	return e.TouchWithPersonaVoice(userID, personaID, "", "", part)
+}
+
+// TouchWithPersonaVoice 在 TouchWithPersona 基础上支持请求级 voice/gender（解析规则同 Chat）。
+func (e *Engine) TouchWithPersonaVoice(userID, personaID, voice, gender string, part model.TouchPart) (*model.TouchResponse, error) {
 	e.mu.Lock()
 	persona := e.resolvePersonaDefinitionLocked(userID, personaID)
 	e.mu.Unlock()
+	resolvedVoice := resolveRequestVoice(personaID, persona, voice, gender)
 
 	var text string
 	emotion := model.EmotionJoy
@@ -806,7 +841,7 @@ func (e *Engine) TouchWithPersona(userID, personaID string, part model.TouchPart
 	e.saveToDiskLocked()
 	e.mu.Unlock()
 
-	audioBase64 := tts.DefaultSynthesizer.Synthesize(text, persona.Voice, emotion, currAffinity)
+	audioBase64 := tts.DefaultSynthesizer.Synthesize(text, resolvedVoice, emotion, currAffinity)
 
 	return &model.TouchResponse{
 		Text:            text,
@@ -913,7 +948,7 @@ func sanitizeExpression(raw string) string {
 	return "SMILE"
 }
 
-func (e *Engine) commitLLMResponse(ctx context.Context, userID string, persona PersonaDefinition, userMessage, rawText string, extractPrefs bool, moodOverride string) (*model.ChatResponse, error) {
+func (e *Engine) commitLLMResponse(ctx context.Context, userID string, persona PersonaDefinition, userMessage, rawText string, extractPrefs bool, moodOverride string, voice string) (*model.ChatResponse, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -962,7 +997,7 @@ func (e *Engine) commitLLMResponse(ctx context.Context, userID string, persona P
 	e.saveToDiskLocked()
 	e.mu.Unlock()
 
-	audioBase64 := tts.DefaultSynthesizer.SynthesizeContext(ctx, cleanText, persona.Voice, emotion, currAffinity)
+	audioBase64 := tts.DefaultSynthesizer.SynthesizeContext(ctx, cleanText, voice, emotion, currAffinity)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -987,6 +1022,11 @@ func (e *Engine) VisionChat(userID, prompt, imageBase64 string) (*model.ChatResp
 
 // VisionChatWithPersona 支持显式指定角色 ID 与上下文取消的多模态视野交互入口
 func (e *Engine) VisionChatWithPersona(ctx context.Context, userID, personaID, prompt, imageBase64 string) (*model.ChatResponse, error) {
+	return e.VisionChatWithPersonaVoice(ctx, userID, personaID, prompt, imageBase64, "", "")
+}
+
+// VisionChatWithPersonaVoice 在 VisionChatWithPersona 基础上支持请求级 voice/gender（解析规则同 Chat）。
+func (e *Engine) VisionChatWithPersonaVoice(ctx context.Context, userID, personaID, prompt, imageBase64, voice, gender string) (*model.ChatResponse, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -995,6 +1035,7 @@ func (e *Engine) VisionChatWithPersona(ctx context.Context, userID, personaID, p
 	}
 
 	persona, stateSnap := e.prepareTurnSnapshot(userID, personaID)
+	resolvedVoice := resolveRequestVoice(personaID, persona, voice, gender)
 
 	userPrompt := strings.TrimSpace(prompt)
 	if userPrompt == "" {
@@ -1018,7 +1059,7 @@ func (e *Engine) VisionChatWithPersona(ctx context.Context, userID, personaID, p
 			return nil, ctx.Err()
 		}
 		if err == nil && strings.TrimSpace(res) != "" {
-			return e.commitLLMResponse(ctx, userID, persona, "[实景视野交互] "+userPrompt, res, false, "实景视野交互")
+			return e.commitLLMResponse(ctx, userID, persona, "[实景视野交互] "+userPrompt, res, false, "实景视野交互", resolvedVoice)
 		}
 		log.Printf("[Vision LLM Fallback] Multimodal API failed: %v, falling back to heuristic vision engine", err)
 	}
@@ -1026,10 +1067,10 @@ func (e *Engine) VisionChatWithPersona(ctx context.Context, userID, personaID, p
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return e.heuristicVisionChat(ctx, userID, persona, userPrompt)
+	return e.heuristicVisionChat(ctx, userID, persona, userPrompt, resolvedVoice)
 }
 
-func (e *Engine) heuristicVisionChat(ctx context.Context, userID string, persona PersonaDefinition, prompt string) (*model.ChatResponse, error) {
+func (e *Engine) heuristicVisionChat(ctx context.Context, userID string, persona PersonaDefinition, prompt string, voice string) (*model.ChatResponse, error) {
 	var text string
 	emotion := model.EmotionJoy
 	action := model.ActionWave
@@ -1061,7 +1102,7 @@ func (e *Engine) heuristicVisionChat(ctx context.Context, userID string, persona
 	e.saveToDiskLocked()
 	e.mu.Unlock()
 
-	audioBase64 := tts.DefaultSynthesizer.SynthesizeContext(ctx, text, persona.Voice, emotion, currAffinity)
+	audioBase64 := tts.DefaultSynthesizer.SynthesizeContext(ctx, text, voice, emotion, currAffinity)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
