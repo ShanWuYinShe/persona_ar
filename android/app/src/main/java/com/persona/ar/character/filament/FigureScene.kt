@@ -763,8 +763,12 @@ class FigureScene(
 
     private fun updateGround(f: FigureFrameState) {
         val lum = f.envLuminance.coerceIn(0.18f, 1.35f)
+        val gx = footWorld[0] - camPosX
+        val gy = footWorld[1] - camPosY
+        val gz = footWorld[2] - camPosZ
+        val groundDistance = kotlin.math.sqrt(gx * gx + gy * gy + gz * gz)
         val halfExtent = DEFAULT_FIGURE_HEIGHT_METERS * f.scale * GROUND_HALF_EXTENT_RATIO *
-            FigureSizingMath.distanceBoost(f.distanceMeters)
+            FigureSizingMath.distanceBoost(groundDistance)
         Matrix.setIdentityM(mGround, 0)
         Matrix.translateM(mGround, 0, footWorld[0], footWorld[1], footWorld[2])
         Matrix.scaleM(mGround, 0, halfExtent, 1f, halfExtent)
@@ -785,8 +789,14 @@ class FigureScene(
         }
         val appear = if (appearStartNanos == 0L) 1f
         else FigureAppear.scaleAt(f.timeNanos - appearStartNanos)
+        // 用「相机到模型脚底」的真实世界距离做补偿，而不是跟踪器的 distanceMeters 估值：
+        // 切换角色/重新锚定后两者可能相差数米，估值偏小就会让远处的模型只剩几十像素。
+        val dx = footWorld[0] - camPosX
+        val dy = footWorld[1] - camPosY
+        val dz = footWorld[2] - camPosZ
+        val realDistance = kotlin.math.sqrt(dx * dx + dy * dy + dz * dz)
         val k = if (visible) {
-            assetScale * f.scale * appear * FigureSizingMath.distanceBoost(f.distanceMeters)
+            assetScale * f.scale * appear * FigureSizingMath.distanceBoost(realDistance)
         } else {
             0f
         }
