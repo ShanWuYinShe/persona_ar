@@ -41,7 +41,7 @@ const (
 	// 超长文本截断到最后一个句末标点，避免一次 TTS 请求占用过长时间。
 	maxSynthRunes = 1200
 	// fallbackVoice 未配置音色时的默认女声（与 config 默认值保持一致）。
-	fallbackVoice = "zh-CN-XiaoyiNeural"
+	fallbackVoice = DefaultFemaleVoice
 )
 
 var (

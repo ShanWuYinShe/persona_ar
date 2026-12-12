@@ -53,6 +53,9 @@ func handleContinuousWebSocket(c *gin.Context) {
 
 	userID := c.DefaultQuery("user_id", "user_default")
 	queryPid := strings.TrimSpace(c.Query("persona_id"))
+	// 连麦通道的请求级音色：voice 合法时优先，其次注册表人设音色，最后按 gender 取默认（见 persona.resolveRequestVoice）。
+	queryVoice := strings.TrimSpace(c.Query("voice"))
+	queryGender := strings.TrimSpace(c.Query("gender"))
 	activePid := persona.DefaultEngine.GetActivePersonaID(userID)
 	if queryPid != "" {
 		if _, ok := persona.PersonaRegistry[queryPid]; ok {
@@ -138,7 +141,7 @@ func handleContinuousWebSocket(c *gin.Context) {
 			})
 		}
 
-		resp, err := persona.DefaultEngine.ChatStreamWithPersona(turnCtx, userID, personaID, userText, onChunk)
+		resp, err := persona.DefaultEngine.ChatStreamWithPersonaVoice(turnCtx, userID, personaID, userText, queryVoice, queryGender, onChunk)
 		if err != nil {
 			if errors.Is(err, context.Canceled) || !isTurnCurrent(turnID, turnCtx) {
 				return
