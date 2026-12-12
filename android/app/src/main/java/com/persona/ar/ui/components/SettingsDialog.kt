@@ -310,7 +310,7 @@ fun SettingsDialog(
                         onCheckedChange = onToggleLongPressHaptic
                     )
                     Text(
-                        text = "• 主界面右侧「长按沉浸」需长按约 0.6 秒才隐藏全部 HUD（单击只提示，避免误触）；沉浸状态下右上角保留「退出沉浸」按钮，单击即可退出。",
+                        text = "• 主界面右侧「沉浸」一键隐藏全部 HUD；沉浸状态下右上角「退出沉浸」单击恢复。除这两个按钮外，点按/双击实景都不会切换沉浸。",
                         color = Color(0xFF6B587B),
                         fontSize = 10.sp,
                         lineHeight = 14.sp
