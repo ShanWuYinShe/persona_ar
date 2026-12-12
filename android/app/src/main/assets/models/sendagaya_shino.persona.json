@@ -11,6 +11,7 @@
   "eyeColorHex": "#00897B",
   "skirtColorHex": "#455A64",
   "defaultVoice": "zh-CN-XiaoyiNeural",
+  "gender": "female",
   "greetingText": "你好，我是 Shino，初次见面请多关照。",
   "tags": [
     "3D模型",

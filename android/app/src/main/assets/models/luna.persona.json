@@ -11,8 +11,14 @@
   "eyeColorHex": "#FF2E63",
   "skirtColorHex": "#1E1A29",
   "defaultVoice": "zh-CN-XiaoxiaoNeural",
+  "gender": "female",
   "greetingText": "居然把我召唤到了三维现实中…笨蛋使魔，可别指望我会夸你。",
-  "tags": ["白毛", "红瞳", "高冷", "工坊热门"],
+  "tags": [
+    "白毛",
+    "红瞳",
+    "高冷",
+    "工坊热门"
+  ],
   "isInstalled": true,
   "downloadsCount": 9840,
   "rating": 4.8

@@ -11,6 +11,7 @@
   "eyeColorHex": "#6D4C41",
   "skirtColorHex": "#37474F",
   "defaultVoice": "zh-CN-XiaoyiNeural",
+  "gender": "female",
   "greetingText": "你好呀，我是 Vivi，今天也一起加油吧！",
   "tags": [
     "3D模型",

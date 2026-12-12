@@ -11,8 +11,14 @@
   "eyeColorHex": "#76FF03",
   "skirtColorHex": "#212121",
   "defaultVoice": "zh-TW-HsiaoChenNeural",
+  "gender": "female",
   "greetingText": "全息网络同步完毕。指挥官，现实环境侦测中，已准备就绪。",
-  "tags": ["3D模型", "赛博朋克", "机甲", "ARCore原生"],
+  "tags": [
+    "3D模型",
+    "赛博朋克",
+    "机甲",
+    "ARCore原生"
+  ],
   "isInstalled": false,
   "downloadsCount": 8400,
   "rating": 4.7

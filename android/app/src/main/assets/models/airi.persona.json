@@ -11,8 +11,14 @@
   "eyeColorHex": "#43A047",
   "skirtColorHex": "#FFF3E0",
   "defaultVoice": "zh-TW-HsiaoYuNeural",
+  "gender": "female",
   "greetingText": "学长，今天也辛苦啦~ 我已经投射在你的身边了，随时跟我聊聊天吧！",
-  "tags": ["治愈", "学妹", "温柔", "陪伴"],
+  "tags": [
+    "治愈",
+    "学妹",
+    "温柔",
+    "陪伴"
+  ],
   "isInstalled": false,
   "downloadsCount": 15300,
   "rating": 5.0

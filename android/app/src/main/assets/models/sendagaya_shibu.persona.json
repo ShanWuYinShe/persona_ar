@@ -11,6 +11,7 @@
   "eyeColorHex": "#F9A825",
   "skirtColorHex": "#EF5350",
   "defaultVoice": "zh-CN-XiaoyiNeural",
+  "gender": "female",
   "greetingText": "嗨！我是 Shibu，今天也要开开心心的！",
   "tags": [
     "3D模型",

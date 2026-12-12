@@ -113,6 +113,12 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
     private fun activePersonaId(): String =
         _uiState.value.activeModel?.id ?: modelManager.activeModel.value.id
 
+    /** 当前角色的音色与性别：服务端优先用 voice，缺省时按 gender 选默认男/女声。 */
+    private fun activeVoiceParams(): Pair<String?, String?> {
+        val model = _uiState.value.activeModel ?: modelManager.activeModel.value
+        return model.defaultVoice.takeIf { it.isNotBlank() } to model.gender.takeIf { it.isNotBlank() }
+    }
+
     init {
         restorePersistedSettings()
         setupAudioPlayer()
@@ -757,7 +763,8 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
         }
 
         viewModelScope.launch {
-            val result = repository.sendChat(text, personaId = personaId)
+            val (voice, gender) = activeVoiceParams()
+            val result = repository.sendChat(text, personaId = personaId, voice = voice, gender = gender)
             _uiState.update { it.copy(isLoading = false) }
 
             result.onSuccess { resp ->
@@ -834,7 +841,15 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
                 }
             }
 
-            val result = repository.sendVisionInteract(base64, prompt, partnerName = partnerName, personaId = personaId)
+            val (voice, gender) = activeVoiceParams()
+            val result = repository.sendVisionInteract(
+                base64,
+                prompt,
+                partnerName = partnerName,
+                personaId = personaId,
+                voice = voice,
+                gender = gender
+            )
             result.onSuccess { resp ->
                 val personaMessage = ChatMessage(
                     sender = MessageSender.PERSONA,
@@ -971,7 +986,13 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
         }
 
         viewModelScope.launch {
-            val result = repository.sendTouch(part, personaId = activePersonaId())
+            val (voice, gender) = activeVoiceParams()
+            val result = repository.sendTouch(
+                part,
+                personaId = activePersonaId(),
+                voice = voice,
+                gender = gender
+            )
             result.onSuccess { resp ->
                 val personaMessage = ChatMessage(
                     sender = MessageSender.PERSONA,
@@ -1140,7 +1161,13 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
             }
             if (wasContinuous) {
                 wsClient.disconnect()
-                wsClient.connect(_uiState.value.serverBaseUrl, personaId = modelId)
+                val (voice, gender) = activeVoiceParams()
+                wsClient.connect(
+                    _uiState.value.serverBaseUrl,
+                    personaId = modelId,
+                    voice = voice,
+                    gender = gender
+                )
             }
             persistCurrentSettings()
             viewModelScope.launch {
@@ -1220,7 +1247,13 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
                     errorMessage = null
                 )
             }
-            wsClient.connect(_uiState.value.serverBaseUrl, personaId = activePersonaId())
+            val (voice, gender) = activeVoiceParams()
+            wsClient.connect(
+                _uiState.value.serverBaseUrl,
+                personaId = activePersonaId(),
+                voice = voice,
+                gender = gender
+            )
             voiceRecorder.startListening(isContinuousMode = true)
         } else {
             audioPlayer.interrupt()
