@@ -41,6 +41,25 @@ class ModelPackRepository(
             "https://github.com/ShanWuYinShe/persona_ar/releases/download/models-v2/catalog.json"
 
         /**
+         * GitHub 资源在国内网络经常连不上（真机复现：catalog 与模型下载均为
+         * `SocketTimeoutException: failed to connect to github.com:443`）。
+         * 下载地址按顺序回退：直连 → 镜像。镜像只是同一文件的加速入口，
+         * 落盘前的文件大小与 SHA-256 校验不变，完整性不受镜像影响。
+         */
+        private val GITHUB_MIRROR_PREFIXES = listOf(
+            "https://ghproxy.net/",
+            "https://gh-proxy.com/"
+        )
+
+        /** 生成同一文件的候选下载地址（非 GitHub 地址原样返回）。 */
+        fun candidateUrls(url: String): List<String> =
+            if (!url.contains("://github.com/") && !url.contains("://www.github.com/")) {
+                listOf(url)
+            } else {
+                (listOf(url) + GITHUB_MIRROR_PREFIXES.map { it + url }).distinct()
+            }
+
+        /**
          * 模型下载专用 OkHttpClient：connect 15s / read 30s / call 90s。
          * call 超时只限制单次尝试时长，超时未完成的部分留在临时文件里由上层重试续传接管，
          * 因此弱网下不需要无限拉长单次调用，而是靠「多次尝试 + 续传」把文件拼完整。
@@ -75,14 +94,23 @@ class ModelPackRepository(
         val cacheDir = File(context.filesDir, CATALOG_DIR).apply { mkdirs() }
         val cacheFile = File(cacheDir, CATALOG_FILE)
         runCatching {
-            val request = Request.Builder().url(CATALOG_URL).build()
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) error("HTTP ${response.code}")
-                val body = response.body?.string().orEmpty()
-                val catalog = PersonaCatalogParser.parse(body) ?: error("目录解析失败")
-                runCatching { cacheFile.writeText(body) }
-                catalog.models
+            var lastError: Throwable? = null
+            for (candidate in candidateUrls(CATALOG_URL)) {
+                try {
+                    val request = Request.Builder().url(candidate).build()
+                    client.newCall(request).execute().use { response ->
+                        if (!response.isSuccessful) error("HTTP ${response.code}")
+                        val body = response.body?.string().orEmpty()
+                        val catalog = PersonaCatalogParser.parse(body) ?: error("目录解析失败")
+                        runCatching { cacheFile.writeText(body) }
+                        return@runCatching catalog.models
+                    }
+                } catch (e: Exception) {
+                    lastError = e
+                    Log.w("ModelPack", "目录候选失败，尝试下一个地址：$candidate", e)
+                }
             }
+            throw lastError ?: IllegalStateException("目录拉取失败")
         }.getOrElse {
             Log.w("ModelPack", "远端角色目录拉取失败，尝试缓存", it)
             runCatching {
@@ -125,11 +153,13 @@ class ModelPackRepository(
                 onProgress(value)
             }
         }
+        // 直连失败后依次换镜像重试：同一个文件、同一套大小/SHA 校验。
+        val candidates = candidateUrls(url)
         var failedAttempts = 0
         var lastError: Throwable = IllegalStateException("下载失败")
         while (true) {
             try {
-                downloadOnce(manifest, url, dir, ::emitProgress)
+                downloadOnce(manifest, candidates[failedAttempts % candidates.size], dir, ::emitProgress)
                 return@withContext Result.success(Unit)
             } catch (e: CancellationException) {
                 throw e
