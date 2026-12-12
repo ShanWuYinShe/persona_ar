@@ -19,6 +19,9 @@ services:
     container_name: persona_ar_brain
     restart: unless-stopped
     init: true
+    # 与宿主机 ./data 的属主一致：容器固定非 root 运行，避免 cap_drop: ALL
+    # 丢掉 DAC_OVERRIDE 后 root 也写不了属主为部署用户的绑定挂载目录。
+    user: "1001:1001"
     security_opt:
       - "no-new-privileges:true"
     cap_drop:
