@@ -21,7 +21,7 @@
   "isInstalled": false,
   "downloadsCount": 0,
   "rating": 4.5,
-  "remoteUrl": "https://github.com/ShanWuYinShe/persona_ar/releases/download/models-v1/sendagaya_shibu.glb",
-  "remoteSha256": "747c35944fb1ce9937c08fdc37d9bd9e8a42edeab704e3217760527d2eaf0808",
-  "remoteBytes": 6832740
+  "remoteUrl": "https://github.com/ShanWuYinShe/persona_ar/releases/download/models-v2/sendagaya_shibu.glb",
+  "remoteSha256": "0f5ad23b6bd0ba9f206e37473d43b57a45f9db742b1e95a32a49c0ce35d371bc",
+  "remoteBytes": 6832780
 }

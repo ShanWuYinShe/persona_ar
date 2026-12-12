@@ -21,7 +21,7 @@
   "isInstalled": false,
   "downloadsCount": 0,
   "rating": 4.5,
-  "remoteUrl": "https://github.com/ShanWuYinShe/persona_ar/releases/download/models-v1/sendagaya_shino.glb",
-  "remoteSha256": "b9692c7db3317fc83e9eae7485c01be9dfbc80ec291e1d10d7309b24e3facef3",
-  "remoteBytes": 6658216
+  "remoteUrl": "https://github.com/ShanWuYinShe/persona_ar/releases/download/models-v2/sendagaya_shino.glb",
+  "remoteSha256": "df72a26428e1eb8d79c49b24351204fabeaf36f7c713548a571494928992659a",
+  "remoteBytes": 6658272
 }

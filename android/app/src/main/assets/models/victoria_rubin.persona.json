@@ -21,7 +21,7 @@
   "isInstalled": false,
   "downloadsCount": 0,
   "rating": 4.5,
-  "remoteUrl": "https://github.com/ShanWuYinShe/persona_ar/releases/download/models-v1/victoria_rubin.glb",
-  "remoteSha256": "8e4bf9154c83f3ddb6e15d064c7e53c2456d19ce64b3df0e4a78a2bdc085d27c",
-  "remoteBytes": 6660216
+  "remoteUrl": "https://github.com/ShanWuYinShe/persona_ar/releases/download/models-v2/victoria_rubin.glb",
+  "remoteSha256": "0a760ca7e5be7033d70775e84c547c0fa29d2ccb931f38b0c4b5dca07cc1724e",
+  "remoteBytes": 6660300
 }

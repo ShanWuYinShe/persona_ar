@@ -21,7 +21,7 @@
   "isInstalled": false,
   "downloadsCount": 0,
   "rating": 4.5,
-  "remoteUrl": "https://github.com/ShanWuYinShe/persona_ar/releases/download/models-v1/sakurada_fumiriya.glb",
-  "remoteSha256": "9510536feca7225fbfdbbb38e0e62cf2943cac5fbdf77fa9a78a73bbcdd8a316",
-  "remoteBytes": 7590416
+  "remoteUrl": "https://github.com/ShanWuYinShe/persona_ar/releases/download/models-v2/sakurada_fumiriya.glb",
+  "remoteSha256": "f29e3b590b23b5989c3b87a90d677ebe6b6e72e56eca18313babf0f460ebb9b5",
+  "remoteBytes": 7590624
 }

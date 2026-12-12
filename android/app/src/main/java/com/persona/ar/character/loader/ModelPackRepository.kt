@@ -38,7 +38,7 @@ class ModelPackRepository(
 
         /** 远端角色目录（新增角色不需要发版 App） */
         const val CATALOG_URL =
-            "https://github.com/ShanWuYinShe/persona_ar/releases/download/models-v1/catalog.json"
+            "https://github.com/ShanWuYinShe/persona_ar/releases/download/models-v2/catalog.json"
 
         /**
          * 模型下载专用 OkHttpClient：connect 15s / read 30s / call 90s。

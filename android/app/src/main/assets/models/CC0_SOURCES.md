@@ -52,6 +52,8 @@ python3 android/tools/prepare_model.py "<源 .vrm>" "<产物 .glb>"
 
 ## 运行时下载
 
+所有角色模型在入库前统一归一化：高度 1.00m、脚底位于原点平面、水平居中，并重算表情形态的包围盒数据。App 内按 22cm 手办尺寸呈现。
+
 8 个 CC0 角色模型按需下载，单模型体积约 5–7 MiB，来源均为 VRoid 官方样例（CC0）：
 
 - 模型包发布地址：GitHub Release `models-v1`（仓库公开）
