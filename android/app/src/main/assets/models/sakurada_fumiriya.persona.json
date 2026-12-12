@@ -5,7 +5,7 @@
   "version": "1.0.0",
   "modelType": "GLTF_3D",
   "modelAsset": "models/sakurada_fumiriya/figure.glb",
-  "description": "柔和细腻的气质少女，神态安然亲切。",
+  "description": "柔和细腻的气质少年，神态安然亲切。",
   "previewColorHex": "#FFF06292",
   "hairColorHex": "#A1887F",
   "eyeColorHex": "#EC407A",
@@ -16,7 +16,8 @@
     "3D模型",
     "VRoid",
     "CC0",
-    "柔和"
+    "柔和",
+    "少年"
   ],
   "isInstalled": false,
   "downloadsCount": 0,
