@@ -62,14 +62,20 @@ data class ChatRequest(
     val message: String,
     @SerializedName("user_id") val userId: String = "user_default",
     @SerializedName("persona_id") val personaId: String? = null,
-    @SerializedName("session_id") val sessionId: String? = null
+    @SerializedName("session_id") val sessionId: String? = null,
+    /** 角色音色；为空时服务端按 gender 选默认男/女声 */
+    val voice: String? = null,
+    /** male / female；voice 为空时生效 */
+    val gender: String? = null
 )
 
 data class VisionInteractRequest(
     @SerializedName("user_id") val userId: String = "user_default",
     @SerializedName("persona_id") val personaId: String? = null,
     val message: String = "",
-    @SerializedName("image_base64") val imageBase64: String
+    @SerializedName("image_base64") val imageBase64: String,
+    val voice: String? = null,
+    val gender: String? = null
 )
 
 data class VoiceInteractRequest(
@@ -77,7 +83,9 @@ data class VoiceInteractRequest(
     @SerializedName("persona_id") val personaId: String? = null,
     @SerializedName("audio_base64") val audioBase64: String? = null,
     @SerializedName("audio_format") val audioFormat: String = "wav",
-    @SerializedName("text_prompt") val textPrompt: String? = null
+    @SerializedName("text_prompt") val textPrompt: String? = null,
+    val voice: String? = null,
+    val gender: String? = null
 )
 
 data class ChatResponse(
@@ -95,7 +103,9 @@ data class ChatResponse(
 data class TouchRequest(
     val part: TouchPart,
     @SerializedName("user_id") val userId: String = "user_default",
-    @SerializedName("persona_id") val personaId: String? = null
+    @SerializedName("persona_id") val personaId: String? = null,
+    val voice: String? = null,
+    val gender: String? = null
 )
 
 data class TouchResponse(

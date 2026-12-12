@@ -11,6 +11,7 @@
   "eyeColorHex": "#3949AB",
   "skirtColorHex": "#1A237E",
   "defaultVoice": "zh-CN-XiaoyiNeural",
+  "gender": "female",
   "greetingText": "你好，我是 Darkness Shibu，欢迎来到这里。",
   "tags": [
     "3D模型",

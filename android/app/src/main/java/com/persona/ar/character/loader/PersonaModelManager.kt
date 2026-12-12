@@ -161,6 +161,7 @@ class PersonaModelManager(private val context: Context? = null) {
                                 eyeColorHex = obj.optString("eyeColorHex", "#5D54A8"),
                                 skirtColorHex = obj.optString("skirtColorHex", "#3B4A6B"),
                                 defaultVoice = obj.optString("defaultVoice", "zh-CN-XiaoyiNeural"),
+                                gender = obj.optString("gender", "female"),
                                 greetingText = obj.optString("greetingText", "你好呀！我就在你的现实世界中。"),
                                 tags = tags,
                                 isInstalled = obj.optBoolean("isInstalled", false),

@@ -11,8 +11,14 @@
   "eyeColorHex": "#5D54A8",
   "skirtColorHex": "#3B4A6B",
   "defaultVoice": "zh-CN-XiaoyiNeural",
+  "gender": "female",
   "greetingText": "哼哼，现实世界的信号终于连上啦！我就站在你的书桌前哦~",
-  "tags": ["元气", "傲娇", "双马尾", "官方看板娘"],
+  "tags": [
+    "元气",
+    "傲娇",
+    "双马尾",
+    "官方看板娘"
+  ],
   "isInstalled": true,
   "downloadsCount": 12890,
   "rating": 4.9

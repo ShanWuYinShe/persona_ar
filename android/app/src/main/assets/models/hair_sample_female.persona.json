@@ -11,6 +11,7 @@
   "eyeColorHex": "#1E88E5",
   "skirtColorHex": "#90CAF9",
   "defaultVoice": "zh-CN-XiaoyiNeural",
+  "gender": "female",
   "greetingText": "你好呀，我是 HairSample Female，今天想试试什么造型？",
   "tags": [
     "3D模型",

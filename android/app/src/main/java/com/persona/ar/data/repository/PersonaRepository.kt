@@ -212,12 +212,20 @@ class PersonaRepository {
     suspend fun sendChat(
         message: String,
         userId: String = "user_default",
-        personaId: String? = null
+        personaId: String? = null,
+        voice: String? = null,
+        gender: String? = null
     ): Result<ChatResponse> =
         withContext(Dispatchers.IO) {
             try {
                 val response = ApiClient.service.chatInteract(
-                    ChatRequest(message = message, userId = userId, personaId = personaId)
+                    ChatRequest(
+                        message = message,
+                        userId = userId,
+                        personaId = personaId,
+                        voice = voice,
+                        gender = gender
+                    )
                 )
                 if (response.isSuccessful && response.body() != null) {
                     _isServerReachable.value = true
@@ -238,7 +246,9 @@ class PersonaRepository {
         audioFormat: String = "wav",
         textPrompt: String? = null,
         userId: String = "user_default",
-        personaId: String? = null
+        personaId: String? = null,
+        voice: String? = null,
+        gender: String? = null
     ): Result<ChatResponse> = withContext(Dispatchers.IO) {
         try {
             val response = ApiClient.service.voiceInteract(
@@ -247,7 +257,9 @@ class PersonaRepository {
                     personaId = personaId,
                     audioBase64 = audioBase64,
                     audioFormat = audioFormat,
-                    textPrompt = textPrompt
+                    textPrompt = textPrompt,
+                    voice = voice,
+                    gender = gender
                 )
             )
             if (response.isSuccessful && response.body() != null) {
@@ -268,7 +280,9 @@ class PersonaRepository {
         prompt: String = "",
         userId: String = "user_default",
         partnerName: String = "星野",
-        personaId: String? = null
+        personaId: String? = null,
+        voice: String? = null,
+        gender: String? = null
     ): Result<ChatResponse> = withContext(Dispatchers.IO) {
         try {
             val response = ApiClient.service.visionInteract(
@@ -276,7 +290,9 @@ class PersonaRepository {
                     userId = userId,
                     personaId = personaId,
                     message = prompt,
-                    imageBase64 = imageBase64
+                    imageBase64 = imageBase64,
+                    voice = voice,
+                    gender = gender
                 )
             )
             if (response.isSuccessful && response.body() != null) {
@@ -295,12 +311,20 @@ class PersonaRepository {
     suspend fun sendTouch(
         part: TouchPart,
         userId: String = "user_default",
-        personaId: String? = null
+        personaId: String? = null,
+        voice: String? = null,
+        gender: String? = null
     ): Result<TouchResponse> =
         withContext(Dispatchers.IO) {
             try {
                 val response = ApiClient.service.personaTouch(
-                    TouchRequest(part = part, userId = userId, personaId = personaId)
+                    TouchRequest(
+                        part = part,
+                        userId = userId,
+                        personaId = personaId,
+                        voice = voice,
+                        gender = gender
+                    )
                 )
                 if (response.isSuccessful && response.body() != null) {
                     _isServerReachable.value = true

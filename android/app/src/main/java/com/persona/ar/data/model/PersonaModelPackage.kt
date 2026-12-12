@@ -23,6 +23,8 @@ data class PersonaModelManifest(
     @SerializedName("eye_color") val eyeColorHex: String = "#5D54A8",
     @SerializedName("skirt_color") val skirtColorHex: String = "#3B4A6B",
     @SerializedName("default_voice") val defaultVoice: String = "zh-CN-XiaoyiNeural",
+    /** 角色性别：male / female。服务端优先用 defaultVoice，缺省时按性别选择默认音色。 */
+    val gender: String = "female",
     @SerializedName("greeting_text") val greetingText: String,
     val tags: List<String> = emptyList(),
     val isInstalled: Boolean = true,
