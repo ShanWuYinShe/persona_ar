@@ -456,6 +456,10 @@ class FigureScene(
 
     private fun destroyAsset() {
         val a = asset ?: return
+        // 与远端替身组保持一致：先从持有的 Scene 移除旧实体，再销毁资产。
+        // 否则旧实体/变换实例滞留在场景里，换角色重建资产时会污染新模型的世界变换。
+        runCatching { scene.removeEntities(a.entities) }
+        runCatching { a.lightEntities?.let { lights -> scene.removeEntities(lights) } }
         resourceLoader.asyncCancelLoad()
         resourceLoader.evictResourceData()
         assetLoader.destroyAsset(a)
