@@ -14,6 +14,12 @@ licenseName: CC0
 
 即 CC0（公有领域贡献），可随仓库分发；作者字段统一记为 VRoid Project (pixiv Inc.)，与各 `*.persona.json` 的 `author` 一致。
 
+## 角色性别（以 VRoid 官方资料为准）
+
+- `sakurada_fumiriya`：VRoid 官方「男性素体」示例角色（male），商店描述必须写「少年」，不得写「少女」。
+- `sendagaya_shibu` / `sendagaya_shino` / `darkness_shibu` / `vivi` / `victoria_rubin`：官方资料均为女性；`hair_sample_female` / `hair_sample_male` 按名称区分。
+- 新增角色时必须核对 VRoid 官方角色页，再写 `description` 与 `tags`。
+
 ## 转换命令
 
 ```bash
