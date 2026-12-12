@@ -32,6 +32,51 @@ fun FilamentFigureView(
     onPickPartRequestReady: (((Int, Int, (FigurePickResult) -> Unit) -> Unit) -> Unit)? = null,
     onFigureCaptureReady: (((() -> Bitmap?)) -> Unit)? = null
 ) {
+    // 换角色时在同一 Scene 内二次 createAsset，新资产的渲染实体会继承上一份资产的残留变换
+    // （实测世界缩放 0.2 → 0.005，模型缩成几十像素）。直接在原场景换资产无法干净复原，
+    // 因此在角色变化时先卸载 3D 视图、等旧场景销毁后再挂一套全新场景（等价冷启动）。
+    val modelKey = activeModel?.let { "${it.id}:${it.version}" } ?: modelAssetPath ?: "local"
+    var showScene by remember { mutableStateOf(true) }
+    var generation by remember { mutableIntStateOf(0) }
+    var initialized by remember { mutableStateOf(false) }
+    LaunchedEffect(modelKey) {
+        if (!initialized) {
+            initialized = true
+            return@LaunchedEffect
+        }
+        showScene = false
+        withFrameNanos { }
+        withFrameNanos { }
+        generation++
+        showScene = true
+    }
+    if (showScene) {
+        key(generation) {
+            FilamentFigureViewScene(
+                frameState = frameState,
+                modelAssetPath = modelAssetPath,
+                activeModel = activeModel,
+                modifier = modifier,
+                onModelReady = onModelReady,
+                onHeadScreenPosition = onHeadScreenPosition,
+                onPickPartRequestReady = onPickPartRequestReady,
+                onFigureCaptureReady = onFigureCaptureReady
+            )
+        }
+    }
+}
+
+@Composable
+private fun FilamentFigureViewScene(
+    frameState: FigureFrameState,
+    modelAssetPath: String?,
+    activeModel: PersonaModelManifest? = null,
+    modifier: Modifier = Modifier,
+    onModelReady: () -> Unit = {},
+    onHeadScreenPosition: ((Float, Float) -> Unit)? = null,
+    onPickPartRequestReady: (((Int, Int, (FigurePickResult) -> Unit) -> Unit) -> Unit)? = null,
+    onFigureCaptureReady: (((() -> Bitmap?)) -> Unit)? = null
+) {
     val context = LocalContext.current
     val scene = remember {
         runCatching { FigureScene(context.applicationContext) }
