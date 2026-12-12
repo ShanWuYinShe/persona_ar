@@ -21,7 +21,7 @@
   "isInstalled": false,
   "downloadsCount": 0,
   "rating": 4.5,
-  "remoteUrl": "https://github.com/ShanWuYinShe/persona_ar/releases/download/models-v1/hair_sample_male.glb",
-  "remoteSha256": "032fc1554527a547871f261b476394a4fb8ff9f0fc662412aa582ef1c2c53474",
-  "remoteBytes": 6316796
+  "remoteUrl": "https://github.com/ShanWuYinShe/persona_ar/releases/download/models-v2/hair_sample_male.glb",
+  "remoteSha256": "e0b4170afdee92893170fa9d39cf2126487905ef1c67e54163d4bf3d95042406",
+  "remoteBytes": 6316952
 }
