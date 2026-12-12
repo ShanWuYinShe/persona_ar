@@ -52,6 +52,9 @@ services:
       - TTS_ENABLED=${TTS_ENABLED:-true}
       - TTS_PROVIDER=${TTS_PROVIDER:-edge}
       - TTS_VOICE=${TTS_VOICE:-zh-CN-XiaoyiNeural}
+      # 请求未带 voice 时按角色性别选默认音色
+      - TTS_VOICE_MALE=${TTS_VOICE_MALE:-zh-CN-YunxiNeural}
+      - TTS_VOICE_FEMALE=${TTS_VOICE_FEMALE:-zh-CN-XiaoyiNeural}
       - TTS_EDGE_FORMAT=${TTS_EDGE_FORMAT:-mp3-hq}
       - TTS_PROXY=${TTS_PROXY:-}
       - TTS_BASE_URL=${TTS_BASE_URL:-https://api.openai.com/v1}
