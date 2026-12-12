@@ -7,7 +7,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import android.widget.Toast
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -74,6 +76,7 @@ import kotlinx.coroutines.withContext
  * 4. 空间摆放引导：角色脚底带有轻量落桌与缩放手势指引
  */
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 fun PersonaMainScreen(
     viewModel: PersonaViewModel,
     hasCameraPermission: Boolean,
@@ -125,14 +128,6 @@ fun PersonaMainScreen(
         modifier = modifier
             .fillMaxSize()
             .background(Color.Black)
-            .pointerInput(Unit) {
-                detectTapGestures(
-                    onDoubleTap = {
-                        // 双击现实背景空白处：切换“沉浸陪伴模式 / 交互模式” (避免与单点桌面重定位冲突)
-                        isUiVisible = !isUiVisible
-                    }
-                )
-            }
     ) {
         // 1. 现实摄像头画面透传层 (集成 6DoF 视觉特征跟踪、真实相机 FOV 读取与全光谱环境光学探针)
         var cameraFrameProvider by remember { mutableStateOf<(() -> android.graphics.Bitmap?)?>(null) }
@@ -591,7 +586,13 @@ fun PersonaMainScreen(
                             .clip(CircleShape)
                             .background(Color(0xE6FFFDF9))
                             .border(1.8.dp, Color(0xFF281C38), CircleShape)
-                            .clickable { isUiVisible = false },
+                            .combinedClickable(
+                                onClick = {
+                                    // 单击只给提示：这一列与「合影」相邻，单点太容易被手滑误触。
+                                    Toast.makeText(context, "长按进入沉浸", Toast.LENGTH_SHORT).show()
+                                },
+                                onLongClick = { isUiVisible = false }
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -602,7 +603,7 @@ fun PersonaMainScreen(
                         )
                     }
                     Text(
-                        text = "沉浸",
+                        text = "长按沉浸",
                         color = Color.White,
                         fontSize = 9.sp,
                         fontWeight = FontWeight.Bold,
