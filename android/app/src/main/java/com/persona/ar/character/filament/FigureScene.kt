@@ -38,6 +38,7 @@ import com.persona.ar.character.animation.FaceRig
 import com.persona.ar.character.animation.FigureAnimator
 import com.persona.ar.character.animation.FigureAppear
 import com.persona.ar.character.animation.GltfRig
+import com.persona.ar.character.animation.GltfBounds
 import com.persona.ar.character.animation.GltfRigParser
 import com.persona.ar.character.animation.HumanoidBone
 import com.persona.ar.character.animation.PoseSolver
@@ -145,7 +146,12 @@ class FigureScene(
         val weights: FloatArray
     )
 
-    class ModelAsset(val buffer: ByteBuffer, val rig: GltfRig?)
+    class ModelAsset(
+        val buffer: ByteBuffer,
+        val rig: GltfRig?,
+        /** 由 GLB 数据自行测得的世界高度（米）；0 表示不可用，回退 Filament 包围盒 */
+        val heightMeters: Float = 0f
+    )
 
     // ---- 灯光与动态 IBL ----
     private val keyLightEntity = engine.entityManager.create()
@@ -337,7 +343,7 @@ class FigureScene(
         val parsedRig = GltfRigParser.parse(bytes)
         val buffer = ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder())
         buffer.put(bytes).flip()
-        return ModelAsset(buffer, parsedRig)
+        return ModelAsset(buffer, parsedRig, GltfBounds.figureHeightMeters(bytes))
     }
 
     fun installAsset(model: ModelAsset) {
@@ -363,7 +369,16 @@ class FigureScene(
         assetPivot[0] = center[0]
         assetPivot[1] = center[1] - half[1]
         assetPivot[2] = center[2]
-        assetScale = DEFAULT_FIGURE_HEIGHT_METERS / (2f * half[1]).coerceAtLeast(1e-4f)
+        // 高度优先用 GLB 数据自算：Filament 包围盒在个别模型上会被损坏的 morph target
+        // min/max 撑大，按它归一化会把模型缩成几十像素。自算值不可用时才回退。
+        val measuredHeight = model.heightMeters
+        val figureHeight = if (measuredHeight.isFinite() && measuredHeight > 0f) {
+            measuredHeight
+        } else {
+            2f * half[1]
+        }
+        assetScale = DEFAULT_FIGURE_HEIGHT_METERS / figureHeight.coerceAtLeast(1e-4f)
+        Log.i(TAG, "install height measured=${model.heightMeters} filBBox=${2f * half[1]} scale=$assetScale")
 
         headEntities.clear()
         headEntities.addAll(newAsset.getEntitiesByPrefix("Face").toList())
@@ -748,7 +763,8 @@ class FigureScene(
 
     private fun updateGround(f: FigureFrameState) {
         val lum = f.envLuminance.coerceIn(0.18f, 1.35f)
-        val halfExtent = DEFAULT_FIGURE_HEIGHT_METERS * f.scale * GROUND_HALF_EXTENT_RATIO
+        val halfExtent = DEFAULT_FIGURE_HEIGHT_METERS * f.scale * GROUND_HALF_EXTENT_RATIO *
+            FigureSizingMath.distanceBoost(f.distanceMeters)
         Matrix.setIdentityM(mGround, 0)
         Matrix.translateM(mGround, 0, footWorld[0], footWorld[1], footWorld[2])
         Matrix.scaleM(mGround, 0, halfExtent, 1f, halfExtent)
@@ -769,7 +785,11 @@ class FigureScene(
         }
         val appear = if (appearStartNanos == 0L) 1f
         else FigureAppear.scaleAt(f.timeNanos - appearStartNanos)
-        val k = if (visible) assetScale * f.scale * appear else 0f
+        val k = if (visible) {
+            assetScale * f.scale * appear * FigureSizingMath.distanceBoost(f.distanceMeters)
+        } else {
+            0f
+        }
         FigureProjectionMath.buildModelMatrix(
             out = mModel,
             footX = footWorld[0],

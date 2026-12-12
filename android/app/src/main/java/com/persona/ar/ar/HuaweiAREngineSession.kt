@@ -235,10 +235,11 @@ class HuaweiAREngineSession(private val context: Context) {
         val world = dragWorld
         dragWorld = null
         if (world == null) return
-        // 先按视觉位置保留落点（不依赖 createAnchor(ARPose)：本机 3.0.0.11 会抛 ARResourceExhaustedException），
-        // 再在下一帧用 hitTest 命中水平平面创建真实锚点；无平面时模型停在落点，不回弹。
+        // 松手后以拖拽终点为准：直接固定视觉落点，不再用松手屏幕点做一次 hitTest 重新落位。
+        // 旧实现把 pendingPlacement 交给 placeLocked 按指尖命中点重放（且未带抓取偏移），
+        // 表现为「松手后模型弹回/跳到别处」。
         pendingAnchorWorld = world
-        pendingPlacement = floatArrayOf(dragLastScreen[0], dragLastScreen[1])
+        pendingPlacement = null
         Log.i(TAG, "drag released world=(${world[0]},${world[1]},${world[2]})")
     }
 

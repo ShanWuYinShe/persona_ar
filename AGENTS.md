@@ -19,6 +19,8 @@
 - 光照：**世界锁定方向光**（台灯，唯一投影光源）+ **相机同轴点光源**（弱闪光灯补光，物理 1/r² 衰减，不投影）+ **动态 IBL 2-Band 球谐 + 5-Mip 环境反射立方体贴图**（实时反映 6 方向天顶、桌面底面与左右环境光色）；曝光按环境照度映射 EV100；光学后处理集成 **ACES 电影级色彩分级**、**Bloom 高光微晕**、**PCSS 接触硬化柔和阴影** 与 **时间性抖动抗色带**。
 - 接触阴影：`android/app/src/main/materials/shadow_catcher.mat` 经 matc 编译为 `assets/materials/shadow_catcher.filamat`（`unlit` + `shadowMultiplier` + `transparent`），**仅支持方向光阴影**；顶点需 `position` + `tangents`。
 - 3D 资产：`assets/models/<persona>/figure.glb`，由 `android/tools/prepare_model.py` 从 VRM 转换（剥离非眼睛 `KHR_materials_unlit` 注入头发/皮肤/鞋履/常服分层 PBR 粗糙度与金属度，眼睛材质保留 unlit；删 VRM 扩展与孤儿贴图）。全角色统一使用 `GLTF_3D` 渲染（无 2.5D 渲染分支）。
+- **手办尺寸归一化**：`FigureScene.installAsset` 的高度优先取 `GltfBounds.figureHeightMeters`（自己解析 GLB 的 POSITION accessor 并按节点世界变换合成），只有它不可用（0）时才回退 Filament 的 `boundingBox`。原因：个别 GLB 的 morph target accessor 带损坏 min/max（实测可达 2e37），按 Filament 包围盒归一化会把模型缩成几十像素；自算值只读基础 POSITION，不受 morph 脏数据影响。远处（>0.65m）再按 `FigureSizingMath.distanceBoost` 最多放大 3 倍，保证站远时仍可读；地面光环用同一倍数缩放。
+- **拖拽松手落点**：松手时以拖拽终点（`dragWorld`）为准直接固定视觉锚点，不得再用松手屏幕点做一次 `hitTest` 重新 `placeLocked`——旧实现不带抓取偏移、会按指尖命中点重放，表现为「松手后弹回原处或跳位置」。
 - 模型入库前必须核实并记录许可证（见 `assets/models/hoshino/README.md`）；禁止提交未核实许可证的模型。
 - 骨骼姿态修正：Filament `TransformManager` 矩阵是相对父节点的完整 4×4，旋转必须按 `T · R` 重组（不能 `R · restMatrix`，否则绕原点旋转把骨骼甩飞）。
 - 骨骼动画（`com.persona.ar.character.animation`）：`GltfRigParser` 从 GLB 读取节点层级 / skins / inverseBindMatrices；`FigureAnimator` 叠加体态（站姿 / 桌沿垂腿坐）、待机呼吸、情绪体态、全部 `ActionType`（WAVE/NOD/SHAKE_HEAD/BOW/JUMP/POUT/BLUSH/YAWN/SLEEP/SMUG/SIT）、4 种触摸反应与面部表情；`PoseSolver` 做 FK 并按 gltfio 同款公式算蒙皮矩阵。
