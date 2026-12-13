@@ -159,3 +159,112 @@ func TestWebSocketContinuousVoiceGenderQuery(t *testing.T) {
 		}
 	}
 }
+
+// TestDynamicPersonaNameDescPassthrough 验证下载角色（注册表外 persona_id）携带
+// persona_name/persona_desc 时：请求正常返回且音色仍按 voice/gender 解析
+// （动态人设 Voice 留空）；超长字段截断不报错；注册表人设不受动态字段影响。
+func TestDynamicPersonaNameDescPassthrough(t *testing.T) {
+	r := setupTestRouter()
+
+	body := postJSON(t, r, "/api/v1/chat/interact", model.ChatRequest{
+		UserID: "dyn_http_user", PersonaID: "new_download_char", Message: "你好",
+		Gender: "male", PersonaName: "小葵", PersonaDesc: "温柔体贴的邻家学姐，会做饭",
+	})
+	var chatResp model.ChatResponse
+	if err := json.Unmarshal(body, &chatResp); err != nil {
+		t.Fatalf("解码 chat 响应失败: %v", err)
+	}
+	if chatResp.Text == "" {
+		t.Errorf("期望非空回复文本")
+	}
+	audioFingerprintVoice(t, chatResp.AudioBase64, "zh-CN-YunxiNeural")
+
+	body = postJSON(t, r, "/api/v1/chat/interact", model.ChatRequest{
+		UserID: "dyn_http_user2", PersonaID: "new_download_char", Message: "你好",
+		PersonaName: strings.Repeat("角", 200), PersonaDesc: strings.Repeat("设", 400),
+	})
+	if err := json.Unmarshal(body, &chatResp); err != nil {
+		t.Fatalf("解码超长字段响应失败: %v", err)
+	}
+	audioFingerprintVoice(t, chatResp.AudioBase64, "zh-CN-XiaoyiNeural")
+
+	body = postJSON(t, r, "/api/v1/chat/interact", model.ChatRequest{
+		UserID: "dyn_http_user3", PersonaID: "luna", Message: "你好",
+		Gender: "male", PersonaName: "假冒露娜", PersonaDesc: "完全不同的设定",
+	})
+	if err := json.Unmarshal(body, &chatResp); err != nil {
+		t.Fatalf("解码注册表人设响应失败: %v", err)
+	}
+	audioFingerprintVoice(t, chatResp.AudioBase64, "zh-CN-XiaoxiaoNeural")
+
+	body = postJSON(t, r, "/api/v1/persona/touch", model.TouchRequest{
+		UserID: "dyn_touch_user", PersonaID: "new_download_char", Part: model.TouchPartHead,
+		Voice: "en-US-GuyNeural", PersonaName: "小葵", PersonaDesc: "温柔学姐",
+	})
+	var touchResp model.TouchResponse
+	if err := json.Unmarshal(body, &touchResp); err != nil {
+		t.Fatalf("解码 touch 响应失败: %v", err)
+	}
+	audioFingerprintVoice(t, touchResp.AudioBase64, "en-US-GuyNeural")
+}
+
+// TestWebSocketContinuousDynamicPersonaQuery 验证连麦通道的 persona_name/persona_desc query：
+// 注册表外 persona_id 携带人设字段时，该轮回复正常返回且音色仍按 gender 默认解析。
+func TestWebSocketContinuousDynamicPersonaQuery(t *testing.T) {
+	r := setupTestRouter()
+	server := httptest.NewServer(r)
+	defer server.Close()
+
+	u, _ := url.Parse(server.URL)
+	u.Scheme = "ws"
+	u.Path = "/api/v1/ws/continuous"
+	q := u.Query()
+	q.Set("user_id", "dyn_ws_user")
+	q.Set("persona_id", "new_download_char")
+	q.Set("gender", "male")
+	q.Set("persona_name", "小葵")
+	q.Set("persona_desc", "温柔学姐，会做饭")
+	u.RawQuery = q.Encode()
+
+	ws, _, err := websocket.DefaultDialer.Dial(u.String(), nil)
+	if err != nil {
+		t.Fatalf("dial websocket 失败: %v", err)
+	}
+	defer ws.Close()
+	_ = ws.SetReadDeadline(time.Now().Add(15 * time.Second))
+
+	var readyFrame map[string]interface{}
+	if err := ws.ReadJSON(&readyFrame); err != nil {
+		t.Fatalf("read ready frame 失败: %v", err)
+	}
+
+	if err := ws.WriteJSON(map[string]interface{}{
+		"type":       "text_message",
+		"persona_id": "new_download_char",
+		"text":       "你好呀",
+	}); err != nil {
+		t.Fatalf("发送 text_message 失败: %v", err)
+	}
+
+	for {
+		var frame map[string]json.RawMessage
+		if err := ws.ReadJSON(&frame); err != nil {
+			t.Fatalf("读取帧失败: %v", err)
+		}
+		var typ string
+		_ = json.Unmarshal(frame["type"], &typ)
+		switch typ {
+		case "thinking_start", "stream_chunk":
+			continue
+		case "response_complete":
+			var audio *string
+			if raw, ok := frame["audio_base64"]; ok && string(raw) != "null" {
+				_ = json.Unmarshal(raw, &audio)
+			}
+			audioFingerprintVoice(t, audio, "zh-CN-YunxiNeural")
+			return
+		default:
+			t.Fatalf("unexpected frame type: %v", typ)
+		}
+	}
+}

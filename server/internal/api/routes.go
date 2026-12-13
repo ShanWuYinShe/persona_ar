@@ -88,7 +88,7 @@ func handleChatInteract(c *gin.Context) {
 		userID = "user_default"
 	}
 
-	resp, err := persona.DefaultEngine.ChatWithPersonaVoice(c.Request.Context(), userID, req.PersonaID, req.Message, req.Voice, req.Gender)
+	resp, err := persona.DefaultEngine.ChatWithPersonaVoice(c.Request.Context(), userID, req.PersonaID, req.Message, req.Voice, req.Gender, req.PersonaName, req.PersonaDesc)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"detail": err.Error()})
 		return
@@ -116,7 +116,7 @@ func handleVoiceInteract(c *gin.Context) {
 		msg = "（对讲机传来指挥官温和的呼吸与声音）"
 	}
 
-	resp, err := persona.DefaultEngine.ChatWithPersonaVoice(c.Request.Context(), userID, req.PersonaID, msg, req.Voice, req.Gender)
+	resp, err := persona.DefaultEngine.ChatWithPersonaVoice(c.Request.Context(), userID, req.PersonaID, msg, req.Voice, req.Gender, req.PersonaName, req.PersonaDesc)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"detail": err.Error()})
 		return
@@ -137,7 +137,7 @@ func handlePersonaTouch(c *gin.Context) {
 		userID = "user_default"
 	}
 
-	resp, err := persona.DefaultEngine.TouchWithPersonaVoice(userID, req.PersonaID, req.Voice, req.Gender, req.Part)
+	resp, err := persona.DefaultEngine.TouchWithPersonaVoice(userID, req.PersonaID, req.Voice, req.Gender, req.PersonaName, req.PersonaDesc, req.Part)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"detail": err.Error()})
 		return
@@ -229,7 +229,7 @@ func handleVisionInteract(c *gin.Context) {
 		userID = "user_default"
 	}
 
-	resp, err := persona.DefaultEngine.VisionChatWithPersonaVoice(c.Request.Context(), userID, req.PersonaID, req.Message, req.ImageBase64, req.Voice, req.Gender)
+	resp, err := persona.DefaultEngine.VisionChatWithPersonaVoice(c.Request.Context(), userID, req.PersonaID, req.Message, req.ImageBase64, req.Voice, req.Gender, req.PersonaName, req.PersonaDesc)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"detail": err.Error()})
 		return

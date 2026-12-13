@@ -70,7 +70,7 @@ func TestChatWithPersonaVoiceResolution(t *testing.T) {
 			// 若共用同一合成器，重复用例不会再调用假合成函数，捕获会缺失。
 			eng, captured := newVoiceCaptureEngine(t)
 			before := len(*captured)
-			resp, err := eng.ChatWithPersonaVoice(context.Background(), "voice_user", tc.personaID, "你好呀", tc.voice, tc.gender)
+			resp, err := eng.ChatWithPersonaVoice(context.Background(), "voice_user", tc.personaID, "你好呀", tc.voice, tc.gender, "", "")
 			if err != nil {
 				t.Fatalf("ChatWithPersonaVoice 出错: %v", err)
 			}
@@ -91,21 +91,21 @@ func TestChatWithPersonaVoiceResolution(t *testing.T) {
 func TestTouchAndVisionVoiceResolution(t *testing.T) {
 	eng, captured := newVoiceCaptureEngine(t)
 
-	if _, err := eng.TouchWithPersonaVoice("touch_user", "some_new_char", "", "male", model.TouchPartHead); err != nil {
+	if _, err := eng.TouchWithPersonaVoice("touch_user", "some_new_char", "", "male", "", "", model.TouchPartHead); err != nil {
 		t.Fatalf("TouchWithPersonaVoice 出错: %v", err)
 	}
 	if got := lastCapturedVoice(t, captured); got != "zh-CN-YunxiNeural" {
 		t.Errorf("Touch 未知人设 male 音色 = %q, 期望 zh-CN-YunxiNeural", got)
 	}
 
-	if _, err := eng.TouchWithPersonaVoice("touch_user", "hoshino", "", "male", model.TouchPartHead); err != nil {
+	if _, err := eng.TouchWithPersonaVoice("touch_user", "hoshino", "", "male", "", "", model.TouchPartHead); err != nil {
 		t.Fatalf("TouchWithPersonaVoice 出错: %v", err)
 	}
 	if got := lastCapturedVoice(t, captured); got != "zh-CN-XiaoyiNeural" {
 		t.Errorf("Touch 注册表人设音色 = %q, 期望 zh-CN-XiaoyiNeural", got)
 	}
 
-	resp, err := eng.VisionChatWithPersonaVoice(context.Background(), "vision_user", "some_new_char", "看看我桌面", "ZmFrZQ==", "", "female")
+	resp, err := eng.VisionChatWithPersonaVoice(context.Background(), "vision_user", "some_new_char", "看看我桌面", "ZmFrZQ==", "", "female", "", "")
 	if err != nil {
 		t.Fatalf("VisionChatWithPersonaVoice 出错: %v", err)
 	}

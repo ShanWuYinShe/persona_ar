@@ -41,11 +41,13 @@ const (
 )
 
 type ChatRequest struct {
-	Message   string `json:"message" binding:"required"`
-	UserID    string `json:"user_id,omitempty"`
-	PersonaID string `json:"persona_id,omitempty"`
-	Voice     string `json:"voice,omitempty"`
-	Gender    string `json:"gender,omitempty"`
+	Message     string `json:"message" binding:"required"`
+	UserID      string `json:"user_id,omitempty"`
+	PersonaID   string `json:"persona_id,omitempty"`
+	Voice       string `json:"voice,omitempty"`
+	Gender      string `json:"gender,omitempty"`
+	PersonaName string `json:"persona_name,omitempty"`
+	PersonaDesc string `json:"persona_desc,omitempty"`
 }
 
 type VisionInteractRequest struct {
@@ -53,6 +55,8 @@ type VisionInteractRequest struct {
 	PersonaID   string `json:"persona_id,omitempty"`
 	Voice       string `json:"voice,omitempty"`
 	Gender      string `json:"gender,omitempty"`
+	PersonaName string `json:"persona_name,omitempty"`
+	PersonaDesc string `json:"persona_desc,omitempty"`
 	Message     string `json:"message,omitempty"`
 	ImageBase64 string `json:"image_base64" binding:"required"`
 }
@@ -74,17 +78,21 @@ type VoiceInteractRequest struct {
 	PersonaID   string  `json:"persona_id,omitempty"`
 	Voice       string  `json:"voice,omitempty"`
 	Gender      string  `json:"gender,omitempty"`
+	PersonaName string  `json:"persona_name,omitempty"`
+	PersonaDesc string  `json:"persona_desc,omitempty"`
 	AudioBase64 *string `json:"audio_base64,omitempty"`
 	AudioFormat string  `json:"audio_format,omitempty"`
 	TextPrompt  *string `json:"text_prompt,omitempty"`
 }
 
 type TouchRequest struct {
-	Part      TouchPart `json:"part" binding:"required"`
-	UserID    string    `json:"user_id,omitempty"`
-	PersonaID string    `json:"persona_id,omitempty"`
-	Voice     string    `json:"voice,omitempty"`
-	Gender    string    `json:"gender,omitempty"`
+	Part        TouchPart `json:"part" binding:"required"`
+	UserID      string    `json:"user_id,omitempty"`
+	PersonaID   string    `json:"persona_id,omitempty"`
+	Voice       string    `json:"voice,omitempty"`
+	Gender      string    `json:"gender,omitempty"`
+	PersonaName string    `json:"persona_name,omitempty"`
+	PersonaDesc string    `json:"persona_desc,omitempty"`
 }
 
 type TouchResponse struct {
