@@ -102,11 +102,13 @@ go run ./cmd/server
 > **提示**：服务内置了高拟真二次元情感大脑与离线规则库，即使不配置外部 API Key 也能开箱畅快体验！如需接入真实外部大语言模型，只需在 `.env` 或环境变量中传入 `LLM_API_KEY`（`docker-compose.yml` 通过 `${VAR:-default}` 透传，无需改文件），同时挂载 `./server/data:/app/data` 持久化好感度、回忆手账与语音缓存；ASR 相关变量同样支持 `ASR_PROVIDER` / `ASR_API_KEY` / `ASR_LANGUAGE` 等配置。
 >
 > **语音**：默认使用微软 Edge 神经网络 TTS（`TTS_PROVIDER=edge`，免费无需 key，需服务端可访问 `speech.platform.bing.com`；受限网络可设 `TTS_PROXY`）。也可用 `TTS_PROVIDER=openai` + `TTS_BASE_URL/TTS_API_KEY/TTS_MODEL/TTS_OPENAI_VOICE` 接入任意 OpenAI 兼容 `/audio/speech` 服务。合成失败时客户端自动回退端侧 TTS。
+>
+> **账号与计费**：服务端大模型仅对登录且有余额的账号开放，按 token 扣费并写流水（默认注册赠送 ¥1 体验金）；余额不足时客户端需充值或在设置中配置自己的大模型（App 内直连，不经过服务端）。管理员充值需配置 `ADMIN_TOKEN`，登录态签名密钥用 `AUTH_SECRET` 固定，价格与赠送额可用 `LLM_PRICE_INPUT_FEN_PER_1K` / `LLM_PRICE_OUTPUT_FEN_PER_1K` / `SIGNUP_BONUS_FEN` 调整。
 
 #### 生产部署要点
 
 - **健康检查与版本核对**：`GET /healthz` 返回 `status` / `service` / `version` / `build_commit` / `go_version` / `uptime_seconds` / `llm_mode` / `tts_provider` / `asr_provider`；部署后用 `build_commit` 核对线上跑的提交（镜像构建时由 `APP_COMMIT` 注入，`APP_VERSION` 注入版本），`uptime_seconds` 用来看进程是否刚重启。
-- **请求体上限**：`/api/v1` 下 JSON 请求上限 1 MiB、ASR 音频上传（`/api/v1/asr/transcribe`）上限 32 MiB（`server/internal/api/body_limit.go`），超限直接回 413。
+- **请求体上限**：`/api/v1` 下 JSON 请求上限默认 8 MiB（`MAX_REQUEST_BYTES`）、ASR 音频上传（`/api/v1/asr/transcribe`）上限 32 MiB（`server/internal/api/body_limit.go`），超限直接回 413。
 - **IP 限流**：`/api/v1` 按客户端 IP 令牌桶限流，默认 20 req/s、突发 40，可用 `RATE_LIMIT_RPS` / `RATE_LIMIT_BURST` 调整；超额返回 429 `{"error":"rate_limited","retry_after_ms":N}` 并带 `Retry-After` 头。`/healthz` 与 WebSocket 升级请求不限流。
   - **可信代理** `RATE_LIMIT_TRUSTED_PROXIES`（默认 `127.0.0.1,::1`，逗号分隔）：同机 nginx 反代保持默认；直连无反代设 `none`；Cloudflare 等外部反代填其回源 IP 段，否则 `X-Forwarded-For` 可被伪造绕过限流，或所有用户共用回环 IP 一个桶被 429。
   - 多实例时令牌桶按进程内存独立计数，限额约为单机值 × 实例数；需要全局限额应在网关层做，或改共享存储。
