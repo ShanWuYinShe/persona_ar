@@ -37,6 +37,8 @@ class BillingLedgerTest {
         assertEquals("注册赠送", BillingLedgerPolicy.typeLabel("signup_bonus"))
         assertEquals("签到", BillingLedgerPolicy.typeLabel("checkin_bonus"))
         assertEquals("邀请", BillingLedgerPolicy.typeLabel("invite_bonus"))
+        assertEquals("退款", BillingLedgerPolicy.typeLabel("payment_refund"))
+        assertEquals("退款失败", BillingLedgerPolicy.typeLabel("refund_failed"))
         assertEquals("调整", BillingLedgerPolicy.typeLabel("admin_adjust"))
         assertEquals("其他", BillingLedgerPolicy.typeLabel("something_new"))
         assertEquals("其他", BillingLedgerPolicy.typeLabel(""))
@@ -57,6 +59,18 @@ class BillingLedgerTest {
         val costOnly = LedgerEntry(type = "llm_charge", deltaFen = 0, costFen = 45)
         assertEquals(-45L, costOnly.effectiveDeltaFen())
         assertEquals("-¥0.45", BillingLedgerPolicy.amountText(costOnly))
+
+        // 退款流水金额为负：显示「-¥x.xx」且非收入（UI 红色出口径）
+        val refund = LedgerEntry(type = "payment_refund", deltaFen = -500, note = "微信 refund:RF202612140001")
+        assertFalse(BillingLedgerPolicy.isIncome(refund))
+        assertEquals("-¥5.00", BillingLedgerPolicy.amountText(refund))
+        assertEquals("退款", BillingLedgerPolicy.typeLabel(refund.type))
+
+        // 退款失败不产生金额变动：展示 ¥0.00
+        val refundFailed = LedgerEntry(type = "refund_failed", deltaFen = 0, costFen = 0, note = "微信 refund:RF202612140001")
+        assertFalse(BillingLedgerPolicy.isIncome(refundFailed))
+        assertEquals("¥0.00", BillingLedgerPolicy.amountText(refundFailed))
+        assertEquals("退款失败", BillingLedgerPolicy.typeLabel(refundFailed.type))
     }
 
     @Test
