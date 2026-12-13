@@ -4,10 +4,12 @@ import (
 	"net/http"
 	"runtime"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 
 	"github.com/ShanWuYinShe/persona_ar/server/internal/asr"
+	"github.com/ShanWuYinShe/persona_ar/server/internal/config"
 	"github.com/ShanWuYinShe/persona_ar/server/internal/llm"
 	"github.com/ShanWuYinShe/persona_ar/server/internal/model"
 	"github.com/ShanWuYinShe/persona_ar/server/internal/persona"
@@ -46,14 +48,17 @@ func RegisterRoutes(r *gin.Engine) {
 	// 所有 v1 接口统一限制请求体大小（ASR 上传走更大的音频上限）并按客户端 IP 限流
 	apiV1 := r.Group("/api/v1", LimitRequestBody(), RateLimit(defaultRateLimitConfig()))
 	{
+		// 聊天/触摸/视觉/语音四接口额外受 IP 主键令牌桶限流（CHAT_RATE_LIMIT_*，user_id 只进日志防随机绕过），超限回 429。
+		chatLimiter := chatRateLimiterFromSettings()
+
 		// 1. 对话交互
-		apiV1.POST("/chat/interact", handleChatInteract)
+		apiV1.POST("/chat/interact", chatLimiter.handler(), handleChatInteract)
 
 		// 2. 语音/对讲交互
-		apiV1.POST("/voice/interact", handleVoiceInteract)
+		apiV1.POST("/voice/interact", chatLimiter.handler(), handleVoiceInteract)
 
 		// 3. 触碰互动
-		apiV1.POST("/persona/touch", handlePersonaTouch)
+		apiV1.POST("/persona/touch", chatLimiter.handler(), handlePersonaTouch)
 
 		// 4. 角色状态与记忆
 		apiV1.GET("/persona/status", handlePersonaStatus)
@@ -65,7 +70,7 @@ func RegisterRoutes(r *gin.Engine) {
 		apiV1.POST("/persona/reset", handlePersonaReset)
 
 		// 7. 实景多模态视觉交互 (摄像头物理画面交融)
-		apiV1.POST("/vision/interact", handleVisionInteract)
+		apiV1.POST("/vision/interact", chatLimiter.handler(), handleVisionInteract)
 	}
 
 	// 注册商城工坊、大模型配置、语音识别 (ASR) 与全双工 WebSocket
@@ -74,6 +79,19 @@ func RegisterRoutes(r *gin.Engine) {
 	RegisterASRRoutes(apiV1)
 	RegisterWebSocketRoutes(apiV1)
 	RegisterSpaceRoutes(apiV1)
+}
+
+// messageExceedsLimit 按 MAX_MESSAGE_RUNES 校验聊天类文本长度，超限回 400 并返回 true。
+func messageExceedsLimit(c *gin.Context, text string) bool {
+	limit := 2000
+	if config.Settings != nil && config.Settings.MaxMessageRunes > 0 {
+		limit = config.Settings.MaxMessageRunes
+	}
+	if utf8.RuneCountInString(text) > limit {
+		c.JSON(http.StatusBadRequest, gin.H{"detail": "消息内容过长"})
+		return true
+	}
+	return false
 }
 
 func handleChatInteract(c *gin.Context) {
@@ -86,6 +104,10 @@ func handleChatInteract(c *gin.Context) {
 	userID := req.UserID
 	if userID == "" {
 		userID = "user_default"
+	}
+
+	if messageExceedsLimit(c, req.Message) {
+		return
 	}
 
 	resp, err := persona.DefaultEngine.ChatWithPersonaVoice(c.Request.Context(), userID, req.PersonaID, req.Message, req.Voice, req.Gender, req.PersonaName, req.PersonaDesc)
@@ -114,6 +136,10 @@ func handleVoiceInteract(c *gin.Context) {
 		msg = *req.TextPrompt
 	} else if req.AudioBase64 != nil && *req.AudioBase64 != "" {
 		msg = "（对讲机传来指挥官温和的呼吸与声音）"
+	}
+
+	if messageExceedsLimit(c, msg) {
+		return
 	}
 
 	resp, err := persona.DefaultEngine.ChatWithPersonaVoice(c.Request.Context(), userID, req.PersonaID, msg, req.Voice, req.Gender, req.PersonaName, req.PersonaDesc)
@@ -227,6 +253,10 @@ func handleVisionInteract(c *gin.Context) {
 	userID := req.UserID
 	if userID == "" {
 		userID = "user_default"
+	}
+
+	if messageExceedsLimit(c, req.Message) {
+		return
 	}
 
 	resp, err := persona.DefaultEngine.VisionChatWithPersonaVoice(c.Request.Context(), userID, req.PersonaID, req.Message, req.ImageBase64, req.Voice, req.Gender, req.PersonaName, req.PersonaDesc)

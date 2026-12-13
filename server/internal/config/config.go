@@ -38,6 +38,23 @@ type Config struct {
 	TTSAPIKey      string
 	TTSModel       string
 	TTSOpenAIVoice string
+
+	// ===== 服务端安全与防滥用配置 =====
+	// AllowClientLLMConfig 客户端是否可通过 /llm/config、/asr/config 修改服务端模型配置；
+	// 默认 false（锁定为部署方配置），仅本地开发需要时打开，开启时接口会记录 warn 日志。
+	AllowClientLLMConfig bool
+	// MaxRequestBytes /api/v1 请求体上限（字节），超限回 413；ASR 上传走更大的音频上限。
+	MaxRequestBytes int
+	// MaxMessageRunes 聊天/视觉/语音接口 message/prompt 的字符上限，超限回 400。
+	MaxMessageRunes int
+	// ChatRateLimitPerMinute 每客户端（IP+user_id）每分钟令牌补充量，配合突发桶防刷。
+	ChatRateLimitPerMinute int
+	// ChatRateLimitBurst 每客户端令牌桶容量（允许瞬时突发请求数）。
+	ChatRateLimitBurst int
+	// LLMDailyCallsPerUser 每用户每日外部 LLM 调用配额，超限回退启发式（按 UTC 日重置）。
+	LLMDailyCallsPerUser int
+	// LLMDailyCallsGlobal 全局每日外部 LLM 调用配额（最终成本闸门）：随机 user_id 也不能绕过，超限同样回退启发式。
+	LLMDailyCallsGlobal int
 }
 
 var Settings *Config
@@ -55,6 +72,13 @@ func LoadConfig() *Config {
 	llmModel := getEnv("LLM_MODEL", "gpt-4o-mini")
 	llmMaxTokens := getEnvInt("LLM_MAX_TOKENS", 1024)
 	llmTimeoutSeconds := getEnvInt("LLM_TIMEOUT_SECONDS", 25)
+	allowClientLLMConfig := getEnvBool("ALLOW_CLIENT_LLM_CONFIG", false)
+	maxRequestBytes := getEnvInt("MAX_REQUEST_BYTES", 8388608)
+	maxMessageRunes := getEnvInt("MAX_MESSAGE_RUNES", 2000)
+	chatRateLimitPerMinute := getEnvInt("CHAT_RATE_LIMIT_PER_MINUTE", 30)
+	chatRateLimitBurst := getEnvInt("CHAT_RATE_LIMIT_BURST", 10)
+	llmDailyCallsPerUser := getEnvInt("LLM_DAILY_CALLS_PER_USER", 300)
+	llmDailyCallsGlobal := getEnvInt("LLM_DAILY_CALLS_GLOBAL", 1000)
 	ttsEnabled := getEnvBool("TTS_ENABLED", true)
 	ttsVoice := getEnv("TTS_VOICE", "zh-CN-XiaoyiNeural")
 	ttsVoiceMale := getEnv("TTS_VOICE_MALE", "zh-CN-YunxiNeural")
@@ -68,14 +92,21 @@ func LoadConfig() *Config {
 	ttsOpenAIVoice := getEnv("TTS_OPENAI_VOICE", "alloy")
 
 	return &Config{
-		Host:              host,
-		Port:              port,
-		LLMProvider:       llmProvider,
-		LLMAPIKey:         llmAPIKey,
-		LLMBaseURL:        llmBaseURL,
-		LLMModel:          llmModel,
-		LLMMaxTokens:      llmMaxTokens,
-		LLMTimeoutSeconds: llmTimeoutSeconds,
+		Host:                   host,
+		Port:                   port,
+		LLMProvider:            llmProvider,
+		LLMAPIKey:              llmAPIKey,
+		LLMBaseURL:             llmBaseURL,
+		LLMModel:               llmModel,
+		LLMMaxTokens:           llmMaxTokens,
+		LLMTimeoutSeconds:      llmTimeoutSeconds,
+		AllowClientLLMConfig:   allowClientLLMConfig,
+		MaxRequestBytes:        maxRequestBytes,
+		MaxMessageRunes:        maxMessageRunes,
+		ChatRateLimitPerMinute: chatRateLimitPerMinute,
+		ChatRateLimitBurst:     chatRateLimitBurst,
+		LLMDailyCallsPerUser:   llmDailyCallsPerUser,
+		LLMDailyCallsGlobal:    llmDailyCallsGlobal,
 
 		TTSProvider:    ttsProvider,
 		TTSProxy:       ttsProxy,

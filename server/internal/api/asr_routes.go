@@ -87,11 +87,23 @@ func handleTranscribe(c *gin.Context) {
 	})
 }
 
+// asrConfigView GET /asr/config 的受限视图：只回 provider/model/language，不返回 base_url/api_key。
+func asrConfigView() gin.H {
+	cfg := asr.DefaultManager.GetConfig()
+	return gin.H{"provider": cfg.Provider, "model": cfg.Model, "language": cfg.Language}
+}
+
 func handleGetASRConfig(c *gin.Context) {
-	c.JSON(http.StatusOK, asr.DefaultManager.GetConfig())
+	c.JSON(http.StatusOK, asrConfigView())
 }
 
 func handleUpdateASRConfig(c *gin.Context) {
+	// 与 LLM 配置同一开关：默认禁止客户端改写服务端 ASR 的 base_url/api_key（防 SSRF 与盗用额度）。
+	if !clientModelConfigAllowed() {
+		c.JSON(http.StatusForbidden, gin.H{"detail": clientModelConfigForbiddenDetail})
+		return
+	}
+
 	var req asr.Config
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "参数格式错误: " + err.Error()})
@@ -101,7 +113,7 @@ func handleUpdateASRConfig(c *gin.Context) {
 	asr.DefaultManager.UpdateConfig(req)
 	c.JSON(http.StatusOK, gin.H{
 		"message": "ASR 配置已更新",
-		"config":  asr.DefaultManager.GetConfig(),
+		"config":  asrConfigView(),
 	})
 }
 
