@@ -73,10 +73,8 @@ class PersonaWebSocketClient {
         } ?: ""
         val wsPathUrl = normalized.replace("http://", "ws://").replace("https://", "wss://")
             .removeSuffix("/") + "/api/v1/ws/continuous?user_id=$encodedUser$personaQuery$voiceQuery$genderQuery$nameQuery$descQuery"
-        val wsUrl = AuthSupport.withTokenQuery(wsPathUrl, ApiClient.authToken)
-
         isConnecting = true
-        val request = Request.Builder().url(wsUrl).build()
+        val request = AuthSupport.wsHandshakeRequest(wsPathUrl, ApiClient.authToken)
         var createdSocket: WebSocket? = null
         createdSocket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
