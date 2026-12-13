@@ -25,6 +25,14 @@ services:
       # 推理型模型（如 OpenRouter 的 ember）思考会占用 max_tokens，过小会导致 content 为空
       - LLM_MAX_TOKENS=${LLM_MAX_TOKENS:-1024}
       - LLM_TIMEOUT_SECONDS=${LLM_TIMEOUT_SECONDS:-25}
+      # ===== 安全闸门：客户端模型配置锁定 + 请求体/长度/速率/每日配额 =====
+      - ALLOW_CLIENT_LLM_CONFIG=${ALLOW_CLIENT_LLM_CONFIG:-false}
+      - MAX_REQUEST_BYTES=${MAX_REQUEST_BYTES:-8388608}
+      - MAX_MESSAGE_RUNES=${MAX_MESSAGE_RUNES:-2000}
+      - CHAT_RATE_LIMIT_PER_MINUTE=${CHAT_RATE_LIMIT_PER_MINUTE:-30}
+      - CHAT_RATE_LIMIT_BURST=${CHAT_RATE_LIMIT_BURST:-10}
+      - LLM_DAILY_CALLS_PER_USER=${LLM_DAILY_CALLS_PER_USER:-300}
+      - LLM_DAILY_CALLS_GLOBAL=${LLM_DAILY_CALLS_GLOBAL:-1000}
       # ===== 语音识别（ASR）=====
       - ASR_PROVIDER=${ASR_PROVIDER:-auto}
       - ASR_API_KEY=${ASR_API_KEY:-}
