@@ -12,7 +12,12 @@ type Config struct {
 	LLMProvider string
 	LLMAPIKey   string
 	LLMBaseURL  string
-	LLMModel    string
+	// LLMMaxTokens 单次补全的 max_tokens。推理型模型会先把预算花在思考上，
+	// 过小会导致 content 为空，因此默认给到 1024。
+	LLMMaxTokens int
+	// LLMTimeoutSeconds 单次 LLM 调用超时（秒）。推理型模型响应更长，可调大。
+	LLMTimeoutSeconds int
+	LLMModel          string
 
 	// ===== 语音合成（TTS）配置 =====
 	// TTSProvider 合成供应商：edge（默认，微软 Edge 在线神经网络语音，免费无需 key）| openai | disabled
@@ -48,6 +53,8 @@ func LoadConfig() *Config {
 	llmAPIKey := getEnv("LLM_API_KEY", "")
 	llmBaseURL := getEnv("LLM_BASE_URL", "https://api.openai.com")
 	llmModel := getEnv("LLM_MODEL", "gpt-4o-mini")
+	llmMaxTokens := getEnvInt("LLM_MAX_TOKENS", 1024)
+	llmTimeoutSeconds := getEnvInt("LLM_TIMEOUT_SECONDS", 25)
 	ttsEnabled := getEnvBool("TTS_ENABLED", true)
 	ttsVoice := getEnv("TTS_VOICE", "zh-CN-XiaoyiNeural")
 	ttsVoiceMale := getEnv("TTS_VOICE_MALE", "zh-CN-YunxiNeural")
@@ -61,12 +68,14 @@ func LoadConfig() *Config {
 	ttsOpenAIVoice := getEnv("TTS_OPENAI_VOICE", "alloy")
 
 	return &Config{
-		Host:        host,
-		Port:        port,
-		LLMProvider: llmProvider,
-		LLMAPIKey:   llmAPIKey,
-		LLMBaseURL:  llmBaseURL,
-		LLMModel:    llmModel,
+		Host:              host,
+		Port:              port,
+		LLMProvider:       llmProvider,
+		LLMAPIKey:         llmAPIKey,
+		LLMBaseURL:        llmBaseURL,
+		LLMModel:          llmModel,
+		LLMMaxTokens:      llmMaxTokens,
+		LLMTimeoutSeconds: llmTimeoutSeconds,
 
 		TTSProvider:    ttsProvider,
 		TTSProxy:       ttsProxy,
@@ -87,6 +96,18 @@ func getEnv(key, defaultVal string) string {
 		return val
 	}
 	return defaultVal
+}
+
+func getEnvInt(key string, defaultVal int) int {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return defaultVal
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil || v <= 0 {
+		return defaultVal
+	}
+	return v
 }
 
 func getEnvBool(key string, defaultVal bool) bool {

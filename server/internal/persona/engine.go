@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/ShanWuYinShe/persona_ar/server/internal/config"
 	"github.com/ShanWuYinShe/persona_ar/server/internal/llm"
 	"github.com/ShanWuYinShe/persona_ar/server/internal/model"
 	"github.com/ShanWuYinShe/persona_ar/server/internal/tts"
@@ -961,17 +962,30 @@ func (e *Engine) buildLLMContext(persona PersonaDefinition, state *UserState, me
 		Content: message,
 	})
 
+	maxTokens := 1024
+	if config.Settings != nil && config.Settings.LLMMaxTokens > 0 {
+		maxTokens = config.Settings.LLMMaxTokens
+	}
 	opts := &llm.ChatOptions{
 		Temperature: 0.8,
-		MaxTokens:   260,
+		MaxTokens:   maxTokens,
 	}
 	return llmMessages, opts
+}
+
+// llmTimeout 单次 LLM 调用超时；推理型模型响应更长，可由 LLM_TIMEOUT_SECONDS 调大。
+func llmTimeout() time.Duration {
+	timeout := 25 * time.Second
+	if config.Settings != nil && config.Settings.LLMTimeoutSeconds > 0 {
+		timeout = time.Duration(config.Settings.LLMTimeoutSeconds) * time.Second
+	}
+	return timeout
 }
 
 func (e *Engine) callLLM(parentCtx context.Context, client llm.Client, persona PersonaDefinition, stateSnap *UserState, message string) (string, error) {
 	llmMessages, opts := e.buildLLMContext(persona, stateSnap, message)
 
-	ctx, cancel := context.WithTimeout(parentCtx, 25*time.Second)
+	ctx, cancel := context.WithTimeout(parentCtx, llmTimeout())
 	defer cancel()
 
 	return client.Complete(ctx, llmMessages, opts)
@@ -980,7 +994,7 @@ func (e *Engine) callLLM(parentCtx context.Context, client llm.Client, persona P
 func (e *Engine) streamLLM(parentCtx context.Context, client llm.Client, persona PersonaDefinition, stateSnap *UserState, message string, onChunk func(string) error) error {
 	llmMessages, opts := e.buildLLMContext(persona, stateSnap, message)
 
-	ctx, cancel := context.WithTimeout(parentCtx, 25*time.Second)
+	ctx, cancel := context.WithTimeout(parentCtx, llmTimeout())
 	defer cancel()
 
 	return client.Stream(ctx, llmMessages, opts, onChunk)

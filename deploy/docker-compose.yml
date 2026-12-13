@@ -45,6 +45,9 @@ services:
       - LLM_API_KEY=${LLM_API_KEY:-}
       - LLM_BASE_URL=${LLM_BASE_URL:-https://api.deepseek.com}
       - LLM_MODEL=${LLM_MODEL:-deepseek-chat}
+      # 推理型模型（如 OpenRouter 的 ember）思考会占用 max_tokens，过小会导致 content 为空
+      - LLM_MAX_TOKENS=${LLM_MAX_TOKENS:-1024}
+      - LLM_TIMEOUT_SECONDS=${LLM_TIMEOUT_SECONDS:-25}
       # 语音识别
       - ASR_PROVIDER=${ASR_PROVIDER:-auto}
       - ASR_API_KEY=${ASR_API_KEY:-}
