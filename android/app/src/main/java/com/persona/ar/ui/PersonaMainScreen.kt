@@ -43,11 +43,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.persona.ar.ar.CameraXView
+import com.persona.ar.BuildConfig
 import com.persona.ar.ar.HuaweiAREngineCameraView
 import com.persona.ar.character.Character3DRenderer
 import com.persona.ar.character.skeleton.SkeletonStance
 import com.persona.ar.ui.components.ChatOverlay
 import com.persona.ar.ui.components.MemoryNotebookDialog
+import com.persona.ar.ui.components.PayDialog
 import com.persona.ar.ui.components.PersonaStoreDialog
 import com.persona.ar.ui.components.RemoteAvatarTags
 import com.persona.ar.ui.components.SettingsDialog
@@ -1054,6 +1056,7 @@ fun PersonaMainScreen(
                 onLogin = { u, pw -> viewModel.login(u, pw) },
                 onRegister = { u, pw -> viewModel.register(u, pw) },
                 onRedeem = { code -> viewModel.redeem(code) },
+                onOpenPay = { viewModel.openPayDialog() },
                 onLogout = { viewModel.logout() },
                 onDismiss = { viewModel.setSettingsOpen(false) },
                 onSelectVoiceMode = { mode -> viewModel.setVoiceMode(mode) },
@@ -1078,6 +1081,26 @@ fun PersonaMainScreen(
                 onPreviewAction = { action -> viewModel.previewAction(action) },
                 onStand = { viewModel.setSkeletonStance(SkeletonStance.STANDING) },
                 onSit = { viewModel.setSkeletonStance(SkeletonStance.SITTING) }
+            )
+        }
+
+        if (uiState.isPayDialogOpen) {
+            PayDialog(
+                phase = uiState.payPhase,
+                providers = uiState.payProviders,
+                presetsFen = uiState.payPresetsFen,
+                selectedAmountFen = uiState.paySelectedAmountFen,
+                selectedProviderId = uiState.paySelectedProviderId,
+                isDebug = BuildConfig.DEBUG,
+                payUrlToOpen = uiState.payUrlToOpen,
+                message = uiState.payMessage,
+                onDismiss = { viewModel.closePayDialog() },
+                onSelectAmount = { fen -> viewModel.selectPayAmount(fen) },
+                onSelectProvider = { id -> viewModel.selectPayProvider(id) },
+                onCreateOrder = { viewModel.createPayOrder() },
+                onRetry = { viewModel.retryPay() },
+                onCheckNow = { viewModel.onPayResume() },
+                onPayUrlConsumed = { viewModel.consumePayUrl() }
             )
         }
     }

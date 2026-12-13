@@ -104,6 +104,7 @@ fun SettingsDialog(
     onLogin: (username: String, password: String) -> Unit = { _, _ -> },
     onRegister: (username: String, password: String) -> Unit = { _, _ -> },
     onRedeem: (code: String) -> Unit = {},
+    onOpenPay: () -> Unit = {},
     onLogout: () -> Unit = {},
     /** 点击后立即触发 3D 手办动作照出（无需等待对话） */
     onPreviewAction: (ActionType) -> Unit = {},
@@ -618,6 +619,13 @@ fun SettingsDialog(
                                 modifier = Modifier.weight(1f)
                             )
                         }
+                        GameMiniChip(
+                            title = "充值",
+                            isSelected = false,
+                            activeColor = Color(0xFFFF5277),
+                            onClick = onOpenPay,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
                     authMessage?.let { msg ->
                         Text(

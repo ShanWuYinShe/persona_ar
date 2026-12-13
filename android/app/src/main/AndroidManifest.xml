@@ -14,6 +14,22 @@
     <!-- AR Engine 服务查询：targetSdk 30+ 必需 -->
     <queries>
         <package android:name="com.huawei.arengine.service" />
+        <!-- 充值 pay_url 外跳：targetSdk 30+ 包可见性下声明 VIEW 解析范围（https 支付页 + 微信/支付宝 scheme） -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="weixin" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="alipay" />
+        </intent>
     </queries>
 
     <application

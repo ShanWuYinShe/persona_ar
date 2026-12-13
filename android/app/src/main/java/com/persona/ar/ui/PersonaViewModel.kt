@@ -59,7 +59,15 @@ import com.persona.ar.data.model.MessageSender
 import com.persona.ar.data.model.PersonaModelManifest
 import com.persona.ar.data.model.TouchPart
 import com.persona.ar.ar.SpatialMath3D
+import com.persona.ar.BuildConfig
 import com.persona.ar.data.model.VoiceMode
+import com.persona.ar.data.model.PayAmountValidator
+import com.persona.ar.data.model.PayErrorMapper
+import com.persona.ar.data.model.PayException
+import com.persona.ar.data.model.PayOrderStatus
+import com.persona.ar.data.model.PayPhase
+import com.persona.ar.data.model.PayPollPolicy
+import com.persona.ar.data.model.PayProviderPolicy
 import com.persona.ar.data.preferences.PersonaPreferences
 import com.persona.ar.data.preferences.PersonaSettingsCodec
 import com.persona.ar.data.preferences.PersonaSettingsSnapshot
@@ -120,6 +128,7 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
     private var pendingWsTurnEpoch = 0L
     private var rawStreamingText = ""
     private var lastAuthPromptKind: AuthErrorKind? = null
+    private var payPollJob: Job? = null
     private val loginPromptText = "请先登录后使用服务端大模型，可在设置 · 账号与余额中登录或注册"
     private val balancePromptText = "服务端大模型余额不足，请充值或在设置中配置本机大模型"
 
@@ -1002,11 +1011,258 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
                 authTodayCalls = 0L,
                 authTodayCostFen = 0L,
                 isAuthLoading = false,
-                authMessage = null
+                authMessage = null,
+                isPayDialogOpen = false,
+                payPhase = PayPhase.IDLE,
+                payOrderId = null,
+                payOrderStatus = null,
+                payUrlToOpen = null,
+                payMessage = null
             )
         }
+        payPollJob?.cancel()
+        payPollJob = null
         persistCurrentSettings()
     }
+
+    // --- 充值（支付渠道与订单轮询） ---
+
+    fun openPayDialog() {
+        val state = _uiState.value
+        if (!state.isLoggedIn) {
+            notifyLoginRequired()
+            _uiState.update { it.copy(isPayDialogOpen = true, payPhase = PayPhase.SELECTING, payMessage = PayErrorMapper.LOGIN_REQUIRED_MESSAGE) }
+            return
+        }
+        _uiState.update { it.copy(isPayDialogOpen = true, payUrlToOpen = null) }
+        // 等待态重开不重置订单；终态/选择态重开重新拉渠道（金额与已选渠道尽量保留）。
+        if (state.payPhase != PayPhase.WAITING) loadPayProviders()
+    }
+
+    fun closePayDialog() {
+        // 关闭对话框不取消等待态轮询：用户可能只是切到外部支付页，重开/回前台仍可续查。
+        _uiState.update { it.copy(isPayDialogOpen = false, payUrlToOpen = null) }
+    }
+
+    fun selectPayAmount(amountFen: Long) {
+        if (_uiState.value.payPhase == PayPhase.WAITING || _uiState.value.payPhase == PayPhase.CREATING) return
+        _uiState.update { it.copy(paySelectedAmountFen = amountFen, payMessage = null) }
+    }
+
+    fun selectPayProvider(providerId: String) {
+        if (_uiState.value.payPhase == PayPhase.WAITING || _uiState.value.payPhase == PayPhase.CREATING) return
+        _uiState.update { it.copy(paySelectedProviderId = providerId, payMessage = null) }
+    }
+
+    fun consumePayUrl() {
+        _uiState.update { it.copy(payUrlToOpen = null) }
+    }
+
+    private fun loadPayProviders() {
+        _uiState.update { it.copy(payPhase = PayPhase.LOADING, payMessage = null) }
+        viewModelScope.launch {
+            repository.payProviders().fold(
+                onSuccess = { resp ->
+                    val minFen = resp.minFen.takeIf { it > 0 } ?: com.persona.ar.data.model.PayAmountDefaults.MIN_FEN
+                    val maxFen = resp.maxFen.takeIf { it >= minFen } ?: com.persona.ar.data.model.PayAmountDefaults.MAX_FEN
+                    val presets = PayAmountValidator.sanitizedPresets(resp.presets, minFen, maxFen)
+                    val visible = PayProviderPolicy.visibleProviders(resp.providers, BuildConfig.DEBUG)
+                    _uiState.update { current ->
+                        current.copy(
+                            payPhase = PayPhase.SELECTING,
+                            payProviders = visible,
+                            payPresetsFen = presets,
+                            payMinFen = minFen,
+                            payMaxFen = maxFen,
+                            paySelectedAmountFen = if (current.paySelectedAmountFen in presets) current.paySelectedAmountFen else presets.firstOrNull() ?: minFen,
+                            paySelectedProviderId = if (visible.any { it.id == current.paySelectedProviderId }) current.paySelectedProviderId else visible.firstOrNull()?.id ?: "",
+                            payMessage = if (visible.isEmpty()) PayErrorMapper.PROVIDER_UNAVAILABLE_MESSAGE else null
+                        )
+                    }
+                },
+                onFailure = { e ->
+                    _uiState.update { current ->
+                        current.copy(
+                            payPhase = PayPhase.SELECTING,
+                            payProviders = emptyList(),
+                            payMessage = (e as? PayException)?.message ?: "支付渠道加载失败，请稍后重试"
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun createPayOrder() {
+        val state = _uiState.value
+        if (!state.isLoggedIn) {
+            notifyLoginRequired()
+            _uiState.update { it.copy(payMessage = PayErrorMapper.LOGIN_REQUIRED_MESSAGE) }
+            return
+        }
+        val providerId = state.paySelectedProviderId.trim()
+        if (providerId.isEmpty() || state.payProviders.none { it.id == providerId }) {
+            _uiState.update { it.copy(payMessage = PayErrorMapper.PROVIDER_UNAVAILABLE_MESSAGE) }
+            return
+        }
+        PayAmountValidator.validate(state.paySelectedAmountFen, state.payMinFen, state.payMaxFen)?.let { errorText ->
+            _uiState.update { it.copy(payMessage = errorText) }
+            return
+        }
+        _uiState.update { it.copy(payPhase = PayPhase.CREATING, payMessage = null, payUrlToOpen = null) }
+        viewModelScope.launch {
+            val result = repository.createPayOrder(providerId, state.paySelectedAmountFen)
+            val created = result.getOrNull()
+            if (created == null) {
+                val failure = result.exceptionOrNull() as? PayException
+                _uiState.update { current -> current.copy(payPhase = PayPhase.SELECTING, payMessage = failure?.message ?: "下单失败，请稍后重试") }
+                return@launch
+            }
+            val orderId = created.orderId.trim()
+            if (orderId.isEmpty()) {
+                _uiState.update { it.copy(payPhase = PayPhase.SELECTING, payMessage = "下单响应缺少订单号，请稍后重试") }
+                return@launch
+            }
+            val status = PayOrderStatus.fromWire(created.status)
+            val shouldOpenPayUrl = status != PayOrderStatus.PAID && status != PayOrderStatus.CLOSED && status != PayOrderStatus.FAILED
+            _uiState.update { current ->
+                current.copy(
+                    payOrderId = orderId,
+                    payOrderStatus = status,
+                    // 已终态（如 mock 立即 paid）不再外跳支付页。
+                    payUrlToOpen = if (shouldOpenPayUrl) created.payUrl?.trim()?.takeIf { it.isNotEmpty() } else null
+                )
+            }
+            when (status) {
+                PayOrderStatus.PAID -> finishPayPaid(null)
+                PayOrderStatus.CLOSED, PayOrderStatus.FAILED -> finishPayFailed("订单已关闭或支付失败，请重新下单")
+                else -> {
+                    _uiState.update { it.copy(payPhase = PayPhase.WAITING) }
+                    startPayPolling(orderId)
+                }
+            }
+        }
+    }
+
+    fun retryPay() {
+        payPollJob?.cancel()
+        payPollJob = null
+        _uiState.update { current ->
+            current.copy(
+                payPhase = PayPhase.SELECTING,
+                payOrderId = null,
+                payOrderStatus = null,
+                payUrlToOpen = null,
+                payMessage = null
+            )
+        }
+        loadPayProviders()
+    }
+
+    /** 页面回前台：等待态立即查一次订单（用户可能已支付返回），同时刷新 /auth/me；非等待态行为同原 refreshAuthMe。 */
+    fun onPayResume() {
+        val state = _uiState.value
+        if (!state.isPayWaiting) {
+            refreshAuthMe()
+            return
+        }
+        val orderId = state.payOrderId?.trim().orEmpty()
+        if (orderId.isEmpty()) {
+            refreshAuthMe()
+            return
+        }
+        viewModelScope.launch {
+            val terminal = pollPayOrderOnce(orderId)
+            if (terminal) {
+                payPollJob?.cancel()
+                payPollJob = null
+            } else {
+                refreshAuthMe()
+            }
+        }
+    }
+
+    private fun startPayPolling(orderId: String) {
+        payPollJob?.cancel()
+        payPollJob = viewModelScope.launch {
+            val startedAtMs = System.currentTimeMillis()
+            while (isActive) {
+                delay(PayPollPolicy.INTERVAL_MS)
+                // 订单已切换/已终态时停止本轮轮询。 
+                if (_uiState.value.payOrderId != orderId || _uiState.value.payPhase != PayPhase.WAITING) break
+                val elapsedMs = System.currentTimeMillis() - startedAtMs
+                if (PayPollPolicy.isTimedOut(elapsedMs)) {
+                    finishPayTimeout()
+                    break
+                }
+                val terminal = pollPayOrderOnce(orderId)
+                if (terminal) break
+                if (PayPollPolicy.isTimedOut(System.currentTimeMillis() - startedAtMs)) {
+                    finishPayTimeout()
+                    break
+                }
+            }
+        }
+    }
+
+    /** 查一次订单并处理终态；请求失败不中断（返回 false 继续轮询到超时）。返回 true 表示已终态。 */
+    private suspend fun pollPayOrderOnce(orderId: String): Boolean {
+        val result = repository.payOrder(orderId)
+        val order = result.getOrNull() ?: return false
+        val status = PayOrderStatus.fromWire(order.status)
+        _uiState.update { it.copy(payOrderStatus = status) }
+        return when (status) {
+            PayOrderStatus.PAID -> { finishPayPaid(order.balanceFen); true }
+            PayOrderStatus.CLOSED -> { finishPayFailed("订单已关闭，请重新下单"); true }
+            PayOrderStatus.FAILED -> { finishPayFailed("支付失败，请重新下单"); true }
+            else -> false
+        }
+    }
+
+    private fun finishPayTimeout() {
+        _uiState.update { current ->
+            current.copy(
+                payPhase = PayPhase.FAILED,
+                payUrlToOpen = null,
+                payMessage = "支付等待超时，请确认是否已完成支付；如已支付余额会自动刷新，也可重新下单"
+            )
+        }
+    }
+
+    private fun finishPayFailed(message: String) {
+        _uiState.update { current -> current.copy(payPhase = PayPhase.FAILED, payUrlToOpen = null, payMessage = message) }
+    }
+
+    /** 已支付：调 /auth/me 刷新余额（失败时回退订单里的 balance_fen），再提示成功余额。 */
+    private suspend fun finishPayPaid(orderBalanceFen: Long?) {
+        var refreshedBalance: Long? = null
+        val meResult = repository.me()
+        val meResp = meResult.getOrNull()
+        if (meResp != null) {
+            val account = meResp.account
+            refreshedBalance = account?.balanceFen
+            _uiState.update { current ->
+                current.copy(
+                    authUsername = account?.username?.takeIf { it.isNotBlank() } ?: current.authUsername,
+                    authTodayCalls = meResp.usage?.todayCalls ?: current.authTodayCalls,
+                    authTodayCostFen = meResp.usage?.todayCostFen ?: current.authTodayCostFen
+                )
+            }
+        }
+        val finalBalance = refreshedBalance ?: orderBalanceFen ?: _uiState.value.balanceFen
+        _uiState.update { current ->
+            current.copy(
+                payPhase = PayPhase.SUCCEEDED,
+                payOrderStatus = PayOrderStatus.PAID,
+                balanceFen = finalBalance,
+                payUrlToOpen = null,
+                payMessage = "充值成功，余额 " + formatBalanceFen(finalBalance)
+            )
+        }
+        resetAuthPrompt()
+        persistCurrentSettings()
+    }
+
 
     fun sendMessage(text: String) {
         if (text.isBlank()) return

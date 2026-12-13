@@ -8,6 +8,11 @@ import com.persona.ar.data.model.AuthErrorMapper
 import com.persona.ar.data.model.AuthException
 import com.persona.ar.data.model.AuthMeResponse
 import com.persona.ar.data.model.AuthTokenResponse
+import com.persona.ar.data.model.CreatePayOrderRequest
+import com.persona.ar.data.model.CreatePayOrderResponse
+import com.persona.ar.data.model.PayErrorMapper
+import com.persona.ar.data.model.PayOrderResponse
+import com.persona.ar.data.model.PayProvidersResponse
 import com.persona.ar.data.model.RedeemRequest
 import com.persona.ar.data.model.RedeemResponse
 import com.persona.ar.data.model.ActionType
@@ -57,6 +62,15 @@ class PersonaRepository {
     suspend fun redeem(code: String): Result<RedeemResponse> =
         authCall { ApiClient.service.redeem(RedeemRequest(code.trim())) }
 
+    suspend fun payProviders(): Result<PayProvidersResponse> =
+        payCall { ApiClient.service.payProviders() }
+
+    suspend fun createPayOrder(provider: String, amountFen: Long): Result<CreatePayOrderResponse> =
+        payCall { ApiClient.service.createPayOrder(CreatePayOrderRequest(provider.trim(), amountFen)) }
+
+    suspend fun payOrder(orderId: String): Result<PayOrderResponse> =
+        payCall { ApiClient.service.payOrder(orderId.trim()) }
+
     fun logout() {
         ApiClient.authToken = ""
     }
@@ -75,6 +89,24 @@ class PersonaRepository {
             } catch (e: Exception) {
                 _isServerReachable.value = false
                 Result.failure(AuthErrorMapper.networkFailure(e))
+            }
+        }
+
+    /** 支付接口调用：错误走 PayErrorMapper（503/401 固定文案），与登录兑换的 authCall 分开。 */
+    private suspend fun <T> payCall(call: suspend () -> retrofit2.Response<T>): Result<T> =
+        withContext(Dispatchers.IO) {
+            try {
+                val response = call()
+                if (response.isSuccessful && response.body() != null) {
+                    _isServerReachable.value = true
+                    Result.success(response.body()!!)
+                } else {
+                    _isServerReachable.value = false
+                    Result.failure(PayErrorMapper.map(response.code(), response.errorBody()?.string()))
+                }
+            } catch (e: Exception) {
+                _isServerReachable.value = false
+                Result.failure(PayErrorMapper.networkFailure(e))
             }
         }
 

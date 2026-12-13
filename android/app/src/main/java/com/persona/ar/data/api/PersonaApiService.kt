@@ -12,6 +12,10 @@ import com.persona.ar.data.model.EmotionType
 import com.persona.ar.data.model.MemoryItem
 import com.persona.ar.data.model.PersonaModelManifest
 import com.persona.ar.data.model.PersonaStatus
+import com.persona.ar.data.model.CreatePayOrderRequest
+import com.persona.ar.data.model.CreatePayOrderResponse
+import com.persona.ar.data.model.PayOrderResponse
+import com.persona.ar.data.model.PayProvidersResponse
 import com.persona.ar.data.model.RedeemRequest
 import com.persona.ar.data.model.RedeemResponse
 import com.persona.ar.data.model.ServerHealthResponse
@@ -50,6 +54,19 @@ interface PersonaApiService {
     suspend fun redeem(
         @Body request: RedeemRequest
     ): Response<RedeemResponse>
+
+    @GET("api/v1/pay/providers")
+    suspend fun payProviders(): Response<PayProvidersResponse>
+
+    @POST("api/v1/pay/orders")
+    suspend fun createPayOrder(
+        @Body request: CreatePayOrderRequest
+    ): Response<CreatePayOrderResponse>
+
+    @GET("api/v1/pay/orders/{orderId}")
+    suspend fun payOrder(
+        @Path("orderId") orderId: String
+    ): Response<PayOrderResponse>
 
 
     @POST("api/v1/chat/interact")
