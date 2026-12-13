@@ -56,6 +56,9 @@ func handleContinuousWebSocket(c *gin.Context) {
 	// 连麦通道的请求级音色：voice 合法时优先，其次注册表人设音色，最后按 gender 取默认（见 persona.resolveRequestVoice）。
 	queryVoice := strings.TrimSpace(c.Query("voice"))
 	queryGender := strings.TrimSpace(c.Query("gender"))
+	// 连麦通道的请求级人设：注册表外的 persona_id 可携带 persona_name/persona_desc 构造动态人设（规则同 HTTP 请求体）。
+	queryPersonaName := strings.TrimSpace(c.Query("persona_name"))
+	queryPersonaDesc := strings.TrimSpace(c.Query("persona_desc"))
 	activePid := persona.DefaultEngine.GetActivePersonaID(userID)
 	if queryPid != "" {
 		if _, ok := persona.PersonaRegistry[queryPid]; ok {
@@ -141,7 +144,7 @@ func handleContinuousWebSocket(c *gin.Context) {
 			})
 		}
 
-		resp, err := persona.DefaultEngine.ChatStreamWithPersonaVoice(turnCtx, userID, personaID, userText, queryVoice, queryGender, onChunk)
+		resp, err := persona.DefaultEngine.ChatStreamWithPersonaVoice(turnCtx, userID, personaID, userText, queryVoice, queryGender, queryPersonaName, queryPersonaDesc, onChunk)
 		if err != nil {
 			if errors.Is(err, context.Canceled) || !isTurnCurrent(turnID, turnCtx) {
 				return
