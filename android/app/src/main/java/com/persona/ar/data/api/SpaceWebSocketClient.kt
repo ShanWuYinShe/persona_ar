@@ -74,14 +74,12 @@ class SpaceWebSocketClient {
         val wsBase = normalized.replace("http://", "ws://").replace("https://", "wss://")
         val wsPathUrl = wsBase.removeSuffix("/") +
             "/api/v1/space/ws?room_id=$encodedRoom&participant_id=$encodedParticipant"
-        val wsUrl = AuthSupport.withTokenQuery(wsPathUrl, ApiClient.authToken)
-
         connecting = true
         val request = try {
-            Request.Builder().url(wsUrl).build()
+            AuthSupport.wsHandshakeRequest(wsPathUrl, ApiClient.authToken)
         } catch (e: IllegalArgumentException) {
             connecting = false
-            Log.w(TAG, "共享空间 WebSocket 地址非法: $wsUrl")
+            Log.w(TAG, "共享空间 WebSocket 地址非法: $wsPathUrl")
             onError?.invoke("共享空间地址无效：${e.message}")
             return
         }

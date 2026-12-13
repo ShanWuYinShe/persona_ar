@@ -72,19 +72,18 @@ class AuthBillingTest {
     }
 
     @Test
-    fun withTokenQueryAppendsAndEncodesToken() {
-        assertEquals(
-            "ws://h/api/v1/ws/continuous?user_id=u1",
-            AuthSupport.withTokenQuery("ws://h/api/v1/ws/continuous?user_id=u1", "")
+    fun wsHandshakeRequestCarriesTokenInHeaderNotUrl() {
+        val authed = AuthSupport.wsHandshakeRequest(
+            "ws://h/api/v1/ws/continuous?user_id=u1", "jwt123"
         )
-        assertEquals(
-            "ws://h/api/v1/ws/continuous?user_id=u1&token=jwt123",
-            AuthSupport.withTokenQuery("ws://h/api/v1/ws/continuous?user_id=u1", "jwt123")
-        )
-        assertEquals(
-            "ws://h/api/v1/ws/continuous?token=a+b",
-            AuthSupport.withTokenQuery("ws://h/api/v1/ws/continuous", "a b")
-        )
+        assertEquals("Bearer jwt123", authed.header("Authorization"))
+        assertNull(authed.url.queryParameter("token"))
+        assertEquals("u1", authed.url.queryParameter("user_id"))
+
+        val anon = AuthSupport.wsHandshakeRequest("ws://h/api/v1/space/ws?room_id=r1", "")
+        assertNull(anon.header("Authorization"))
+        assertNull(anon.url.queryParameter("token"))
+        assertEquals("r1", anon.url.queryParameter("room_id"))
     }
 
     @Test

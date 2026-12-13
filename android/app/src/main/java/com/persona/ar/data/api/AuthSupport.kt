@@ -1,10 +1,10 @@
 package com.persona.ar.data.api
 
 import okhttp3.Request
-import java.net.URLEncoder
 
-/** 鉴权头 / WebSocket token 查询参数的纯函数（可 JVM 单测）：
- * token 为空时不加任何头，避免未登录时发空 Authorization。 */
+/** 鉴权头纯函数（可 JVM 单测）：
+ * token 为空时不加任何头，避免未登录时发空 Authorization；
+ * WebSocket 令牌只走握手请求头、绝不拼进 URL query（query 会进 nginx 访问日志）。 */
 object AuthSupport {
     fun bearerValue(token: String?): String? =
         token?.trim()?.takeIf { it.isNotEmpty() }?.let { "Bearer $it" }
@@ -16,14 +16,12 @@ object AuthSupport {
         return request.newBuilder().header("Authorization", bearer).build()
     }
 
-    /** 给 WebSocket URL 追加 ?token=<jwt>（握手契约）；token 为空原样返回，
-    * token 做 URL 编码避免 JWT 特殊字符破坏查询串。 */
-    fun withTokenQuery(url: String, token: String?): String {
-        val trimmed = token?.trim().orEmpty()
-        if (trimmed.isEmpty()) return url
-        val separator = if (url.contains("?")) "&" else "?"
-        val encoded = runCatching { URLEncoder.encode(trimmed, "UTF-8") }.getOrDefault(trimmed)
-        return "${url}${separator}token=${encoded}"
+    /** 构造 WebSocket 握手请求：URL 原样（不带 token），令牌放 Authorization 请求头。
+     * token 为空时不加头（未登录连接由服务端以 4401 拒绝并在 UI 提示）。 */
+    fun wsHandshakeRequest(url: String, token: String?): Request {
+        val builder = Request.Builder().url(url)
+        bearerValue(token)?.let { builder.header("Authorization", it) }
+        return builder.build()
     }
 
     /** 解析聊天成功响应头 X-Balance-Fen（分），非法值返回 null。 */
