@@ -90,6 +90,10 @@ type Config struct {
 	AlipayReturnURL                string
 	PayMockEnabled                 bool
 	PayOrderTTLSeconds             int
+	// InviteBonusFen 邀请人返利（分）；InviteWelcomeFen 被邀请人见面礼（分）；CheckinBonusFen 每日签到奖励（分）。
+	InviteBonusFen   int
+	InviteWelcomeFen int
+	CheckinBonusFen  int
 }
 
 var Settings *Config
@@ -138,6 +142,9 @@ func LoadConfig() *Config {
 	alipayReturnURL := getEnv("ALIPAY_RETURN_URL", "")
 	payMockEnabled := getEnvBool("PAY_MOCK_ENABLED", false)
 	payOrderTTLSeconds := getEnvInt("PAY_ORDER_TTL_SECONDS", 900)
+	inviteBonusFen := getEnvInt("INVITE_BONUS_FEN", 100)
+	inviteWelcomeFen := getEnvInt("INVITE_WELCOME_FEN", 50)
+	checkinBonusFen := getEnvInt("CHECKIN_BONUS_FEN", 10)
 	ttsEnabled := getEnvBool("TTS_ENABLED", true)
 	ttsVoice := getEnv("TTS_VOICE", "zh-CN-XiaoyiNeural")
 	ttsVoiceMale := getEnv("TTS_VOICE_MALE", "zh-CN-YunxiNeural")
@@ -190,6 +197,9 @@ func LoadConfig() *Config {
 		AlipayReturnURL:                alipayReturnURL,
 		PayMockEnabled:                 payMockEnabled,
 		PayOrderTTLSeconds:             payOrderTTLSeconds,
+		InviteBonusFen:                 inviteBonusFen,
+		InviteWelcomeFen:               inviteWelcomeFen,
+		CheckinBonusFen:                checkinBonusFen,
 
 		TTSProvider:    ttsProvider,
 		TTSProxy:       ttsProxy,

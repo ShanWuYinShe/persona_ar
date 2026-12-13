@@ -55,7 +55,11 @@ func newPayService() *pay.Service {
 	credit := func(accountID string, amountFen int64, note string) (int64, error) {
 		return billing.DefaultStore.CreditByAccountID(accountID, amountFen, billing.LedgerPaymentRecharge, note)
 	}
-	return pay.NewService(pay.NewStore(billingDataDir()), credit, providers, ttl)
+	payDir := billingDataDir()
+	if billing.DefaultStore != nil {
+		payDir = billing.DefaultStore.Dir()
+	}
+	return pay.NewService(pay.NewStore(payDir), credit, providers, ttl)
 }
 
 func RegisterPayRoutes(rg *gin.RouterGroup, svc *pay.Service) {

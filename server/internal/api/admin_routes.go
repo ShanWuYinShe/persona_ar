@@ -11,6 +11,7 @@ import (
 
 	"github.com/ShanWuYinShe/persona_ar/server/internal/billing"
 	"github.com/ShanWuYinShe/persona_ar/server/internal/config"
+	"github.com/ShanWuYinShe/persona_ar/server/internal/pay"
 )
 
 func adminAuthorized(c *gin.Context) bool {
@@ -30,9 +31,11 @@ func adminAuthorized(c *gin.Context) bool {
 	return true
 }
 
-func RegisterAdminRoutes(rg *gin.RouterGroup) {
+func RegisterAdminRoutes(rg *gin.RouterGroup, svc *pay.Service) {
 	group := rg.Group("/admin")
 	{
+		group.GET("/summary", func(c *gin.Context) { handleAdminSummary(c, svc) })
+		group.POST("/ban", handleAdminBan)
 		group.GET("/users", handleAdminUsers)
 		group.POST("/topup", handleAdminTopup)
 		group.POST("/codes", handleAdminCodes)
@@ -136,4 +139,41 @@ func writeAdminStoreError(c *gin.Context, err error) {
 		return
 	}
 	c.JSON(http.StatusBadRequest, gin.H{"code": "invalid_request", "detail": "金额不合法"})
+}
+
+func handleAdminSummary(c *gin.Context, svc *pay.Service) {
+	if !adminAuthorized(c) {
+		return
+	}
+	users, totalBalanceFen, revenueFen := billing.DefaultStore.SummaryStats()
+	paidOrders := 0
+	if svc != nil {
+		paidOrders = svc.PaidOrdersCount()
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"users":             users,
+		"total_balance_fen": totalBalanceFen,
+		"paid_orders":       paidOrders,
+		"revenue_fen":       revenueFen,
+	})
+}
+
+func handleAdminBan(c *gin.Context) {
+	if !adminAuthorized(c) {
+		return
+	}
+	var req struct {
+		Username string `json:"username"`
+		Banned   *bool  `json:"banned"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || req.Banned == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"code": "invalid_request", "detail": "需传 username 与 banned"})
+		return
+	}
+	acc, err := billing.DefaultStore.SetBanned(req.Username, *req.Banned)
+	if err != nil {
+		writeAdminStoreError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"status": "ok", "account": acc.Public()})
 }

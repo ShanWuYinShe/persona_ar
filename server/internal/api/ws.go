@@ -47,8 +47,12 @@ func handleContinuousWebSocket(c *gin.Context) {
 
 	// 连麦计费闸门：握手后校验登录与余额，未登录以 4401、余额不足以 4402 私有关闭码关连接。
 	// token 取 Authorization 头或 ?token=（见 bearerToken）；通过后账号进入连接 context，每轮预授权/结算都认它。
-	wsAccount, wsAuthed := resolveAccountToken(bearerToken(c))
-	if !wsAuthed {
+	wsAccount, wsRejectCode := resolveAccountTokenFull(bearerToken(c))
+	if wsRejectCode == "account_banned" {
+		_ = conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(4403, "account_banned"))
+		return
+	}
+	if wsRejectCode != "" {
 		_ = conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(4401, "login_required"))
 		return
 	}
