@@ -40,10 +40,13 @@ func TestLoadConfigGuardDefaults(t *testing.T) {
 
 // TestLoadConfigPayDefaults 验证支付渠道 env 的默认值与非法回退（Mock 默认关、TTL 默认 900 秒、网关默认官方地址）。
 func TestLoadConfigPayDefaults(t *testing.T) {
-	for _, key := range []string{"PAY_MOCK_ENABLED", "PAY_ORDER_TTL_SECONDS", "WECHAT_PAY_API_BASE", "ALIPAY_GATEWAY"} {
+	for _, key := range []string{"PAY_MOCK_ENABLED", "PAY_ORDER_TTL_SECONDS", "WECHAT_PAY_API_BASE", "ALIPAY_GATEWAY", "INVITE_BONUS_FEN", "INVITE_WELCOME_FEN", "CHECKIN_BONUS_FEN"} {
 		t.Setenv(key, "")
 	}
 	cfg := LoadConfig()
+	if cfg.InviteBonusFen != 100 || cfg.InviteWelcomeFen != 50 || cfg.CheckinBonusFen != 10 {
+		t.Errorf("增长激励 env 默认应为 100/50/10，实际 %d/%d/%d", cfg.InviteBonusFen, cfg.InviteWelcomeFen, cfg.CheckinBonusFen)
+	}
 	if cfg.PayMockEnabled || cfg.PayOrderTTLSeconds != 900 {
 		t.Errorf("支付默认应为 Mock 关、TTL 900，实际 mock=%v ttl=%d", cfg.PayMockEnabled, cfg.PayOrderTTLSeconds)
 	}

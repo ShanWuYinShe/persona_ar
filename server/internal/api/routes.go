@@ -47,6 +47,9 @@ func RegisterRoutes(r *gin.Engine) {
 		})
 	})
 
+	// 管理后台单页（无登录，数据请求各自带管理员 Token）
+	r.GET("/admin", handleAdminPage)
+
 	// 所有 v1 接口统一限制请求体大小（ASR 上传走更大的音频上限）并按客户端 IP 限流
 	apiV1 := r.Group("/api/v1", LimitRequestBody(), RateLimit(defaultRateLimitConfig()))
 	{
@@ -79,8 +82,9 @@ func RegisterRoutes(r *gin.Engine) {
 	authLimiter := newChatRateLimiter(10, 10)
 	authLimiter.label = "认证限流"
 	RegisterAuthRoutes(apiV1, authLimiter)
-	RegisterAdminRoutes(apiV1)
-	RegisterPayRoutes(apiV1, newPayService())
+	paySvc := newPayService()
+	RegisterAdminRoutes(apiV1, paySvc)
+	RegisterPayRoutes(apiV1, paySvc)
 
 	// 注册商城工坊、大模型配置、语音识别 (ASR) 与全双工 WebSocket
 	RegisterStoreRoutes(apiV1)

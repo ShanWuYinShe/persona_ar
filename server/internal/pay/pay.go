@@ -299,6 +299,22 @@ func (svc *Service) GetOwnOrder(id, accountID string) (*Order, error) {
 	return o, nil
 }
 
+// PaidCount 已支付订单数（管理后台统计）。
+func (s *Store) PaidCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	count := 0
+	for _, o := range s.orders {
+		if o.Status == OrderPaid {
+			count++
+		}
+	}
+	return count
+}
+
+// PaidOrdersCount 已支付订单数（Service 转发）。
+func (svc *Service) PaidOrdersCount() int { return svc.store.PaidCount() }
+
 // HandlePaid 确认订单支付成功并入账（幂等）：已 paid 直接返回 alreadyPaid=true。
 func (svc *Service) HandlePaid(orderID, tradeNo string) (bool, error) {
 	return svc.store.CompletePaid(orderID, tradeNo, func(o *Order) error {

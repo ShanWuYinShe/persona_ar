@@ -24,6 +24,8 @@ const (
 	LedgerTopup           = "topup"
 	LedgerAdminAdjust     = "admin_adjust"
 	LedgerPaymentRecharge = "payment_recharge"
+	LedgerCheckinBonus    = "checkin_bonus"
+	LedgerInviteBonus     = "invite_bonus"
 )
 
 var (
@@ -37,6 +39,11 @@ var (
 	ErrCodeUsed           = errors.New("兑换码已被使用")
 	ErrInvalidToken       = errors.New("登录凭证无效")
 	ErrTokenExpired       = errors.New("登录已过期")
+	ErrTokenRevoked       = errors.New("登录凭证已失效")
+	ErrAccountBanned      = errors.New("账号已被封禁")
+	ErrInvalidInviteCode  = errors.New("邀请码无效")
+	ErrSamePassword       = errors.New("新密码不能与旧密码相同")
+	ErrAlreadyCheckedIn   = errors.New("今日已签到")
 )
 
 // Account 账号（持久化到 accounts.json，含密码哈希，绝不回显给客户端）。
@@ -46,6 +53,14 @@ type Account struct {
 	PasswordHash string    `json:"password_hash"`
 	BalanceFen   int64     `json:"balance_fen"`
 	CreatedAt    time.Time `json:"created_at"`
+	// TokenVersion 令牌版本：改密/登出后递增使旧 token 全失效；旧账号迁移时补 1。
+	TokenVersion int    `json:"token_version"`
+	Banned       bool   `json:"banned"`
+	InviteCode   string `json:"invite_code,omitempty"`
+	InvitedBy    string `json:"invited_by,omitempty"`
+	// LastCheckinDay 最近签到日（Asia/Shanghai 的 YYYY-MM-DD），空表示从未签到。
+	LastCheckinDay string `json:"last_checkin_day,omitempty"`
+	CheckinStreak  int    `json:"checkin_streak,omitempty"`
 }
 
 // PublicAccount 对外账号视图（不含密码哈希）。金额单位：分。
@@ -54,10 +69,12 @@ type PublicAccount struct {
 	Username   string    `json:"username"`
 	BalanceFen int64     `json:"balance_fen"`
 	CreatedAt  time.Time `json:"created_at"`
+	InviteCode string    `json:"invite_code,omitempty"`
+	Banned     bool      `json:"banned"`
 }
 
 func (a *Account) Public() PublicAccount {
-	return PublicAccount{ID: a.ID, Username: a.Username, BalanceFen: a.BalanceFen, CreatedAt: a.CreatedAt}
+	return PublicAccount{ID: a.ID, Username: a.Username, BalanceFen: a.BalanceFen, CreatedAt: a.CreatedAt, InviteCode: a.InviteCode, Banned: a.Banned}
 }
 
 // RedeemCode 一次性兑换码（明文只在生成时返回一次，落盘 codes.json）。
@@ -97,6 +114,7 @@ type Store struct {
 	byUsername     map[string]string
 	order          []string
 	codes          map[string]*RedeemCode
+	inviteByCode   map[string]string
 	ledger         []LedgerEntry
 	now            func() time.Time
 	dummyHash      string
@@ -156,6 +174,28 @@ func randomHex(nBytes int) string {
 // NewRequestID 生成流水请求 ID（随机十六进制）。
 func NewRequestID() string { return randomHex(16) }
 
+// inviteCodeAlphabet 邀请码字符集：大写字母+数字，避开 I/L/O/0/1 等易混字符。
+const inviteCodeAlphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+
+// generateInviteCodeLocked 生成唯一邀请码（8 位）；调用方须持有 mu（load 阶段除外，此时 Store 尚未发布）。
+func (s *Store) generateInviteCodeLocked() string {
+	for {
+		raw := make([]byte, 8)
+		_, _ = rand.Read(raw)
+		code := make([]byte, 8)
+		for i, b := range raw {
+			code[i] = inviteCodeAlphabet[int(b)%len(inviteCodeAlphabet)]
+		}
+		candidate := string(code)
+		if _, exists := s.inviteByCode[candidate]; !exists {
+			return candidate
+		}
+	}
+}
+
+// Dir 返回账单数据目录（支付订单等同目录落盘）。
+func (s *Store) Dir() string { return s.dir }
+
 func (s *Store) accountsPath() string { return filepath.Join(s.dir, "accounts.json") }
 func (s *Store) codesPath() string    { return filepath.Join(s.dir, "codes.json") }
 func (s *Store) ledgerPath() string   { return filepath.Join(s.dir, "ledger.jsonl") }
@@ -177,6 +217,35 @@ func (s *Store) load() {
 		} else {
 			log.Printf("[billing][warn] accounts.json 解析失败，账号按空恢复：%v", err)
 		}
+	}
+	// 迁移：旧账号补 token_version=1 与唯一邀请码，变更后落盘一次（旧 token 无 ver 字段将因版本不一致被拒，需重新登录）。
+	migrated := false
+	for _, acc := range s.accounts {
+		if acc.TokenVersion <= 0 {
+			acc.TokenVersion = 1
+			migrated = true
+		}
+		if acc.InviteCode != "" {
+			if _, dup := s.inviteByCode[acc.InviteCode]; dup {
+				acc.InviteCode = ""
+			} else {
+				s.inviteByCode[acc.InviteCode] = acc.ID
+			}
+		}
+	}
+	for _, id := range s.order {
+		acc, ok := s.accounts[id]
+		if !ok {
+			continue
+		}
+		if acc.InviteCode == "" {
+			acc.InviteCode = s.generateInviteCodeLocked()
+			s.inviteByCode[acc.InviteCode] = acc.ID
+			migrated = true
+		}
+	}
+	if migrated && len(s.accounts) > 0 {
+		s.saveAccountsLocked()
 	}
 	if data, err := os.ReadFile(s.codesPath()); err == nil && len(data) > 0 {
 		var payload struct {

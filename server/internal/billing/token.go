@@ -41,6 +41,7 @@ type tokenPayload struct {
 	Username string `json:"username"`
 	Iat      int64  `json:"iat"`
 	Exp      int64  `json:"exp"`
+	Ver      int    `json:"ver"`
 }
 
 var jwtHeaderB64 = base64.RawURLEncoding.EncodeToString([]byte("{\"alg\":\"HS256\",\"typ\":\"JWT\"}"))
@@ -54,7 +55,11 @@ func (s *Store) sign(data string) string {
 // IssueToken 为账号签发 JWT 风格 token（header.payload.hmac-sha256）。
 func (s *Store) IssueToken(acc *Account) string {
 	now := s.now()
-	payload := tokenPayload{Sub: acc.ID, Username: acc.Username, Iat: now.Unix(), Exp: now.Add(TokenTTL).Unix()}
+	ver := acc.TokenVersion
+	if ver <= 0 {
+		ver = 1
+	}
+	payload := tokenPayload{Sub: acc.ID, Username: acc.Username, Iat: now.Unix(), Exp: now.Add(TokenTTL).Unix(), Ver: ver}
 	payloadJSON, _ := json.Marshal(payload)
 	unsigned := jwtHeaderB64 + "." + base64.RawURLEncoding.EncodeToString(payloadJSON)
 	return unsigned + "." + s.sign(unsigned)
@@ -87,6 +92,13 @@ func (s *Store) VerifyToken(token string) (*Account, error) {
 	if !ok {
 		return nil, ErrInvalidToken
 	}
+	wantVer := acc.TokenVersion
+	if wantVer <= 0 {
+		wantVer = 1
+	}
+	if payload.Ver != wantVer {
+		return nil, ErrTokenRevoked
+	}
 	return acc, nil
 }
 
@@ -108,5 +120,5 @@ func AccountIDFromContext(ctx context.Context) string {
 
 // IsTokenError 判断错误是否为凭证类错误（签名/过期/结构损坏）。
 func IsTokenError(err error) bool {
-	return errors.Is(err, ErrInvalidToken) || errors.Is(err, ErrTokenExpired)
+	return errors.Is(err, ErrInvalidToken) || errors.Is(err, ErrTokenExpired) || errors.Is(err, ErrTokenRevoked)
 }
