@@ -100,7 +100,9 @@ open class LocalLLMClient(
 
     companion object {
         const val DEFAULT_TEMPERATURE = 0.8
-        const val DEFAULT_MAX_TOKENS = 1024
+        // 推理型模型（如 OpenRouter 的 ember）思考会占用 max_tokens；1024 会被思考吃光
+        // 导致 content 为空，客户端误判失败并回退服务端。2048 在 ember 上实测可稳定拿到正文。
+        const val DEFAULT_MAX_TOKENS = 2048
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
         fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
