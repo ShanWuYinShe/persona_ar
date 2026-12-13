@@ -490,12 +490,12 @@ fun SettingsDialog(
                 // 5. 大语言模型对话引擎配置 (LLM API)
                 SectionContainer(
                     icon = Icons.Filled.Psychology,
-                    title = "大模型大脑引擎配置 (LLM API)",
+                    title = "本机大模型（仅本机直连，不上传服务端）",
                     sectionBg = sectionBg,
                     borderColor = borderColor
                 ) {
                     Text(
-                        text = "支持接入 DeepSeek、OpenAI、Ollama 本地私有模型等处理情感对话。",
+                        text = "系统内置时走服务端对话链路；选择 DeepSeek / OpenAI / Ollama 或自定义端点后，App 只用你填写的 Base URL、Key 与模型名直连该接口，密钥不会上传服务端。",
                         fontSize = 10.sp,
                         color = Color.Gray,
                         lineHeight = 14.sp
