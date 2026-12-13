@@ -79,7 +79,8 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         refreshPermissions()
-        viewModel.refreshAuthMe()
+        // 充值等待态回前台立即查单并刷新余额；非等待态等价于仅刷新 /auth/me。
+        viewModel.onPayResume()
     }
 
     private fun refreshPermissions() {

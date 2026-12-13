@@ -9,6 +9,10 @@ import com.persona.ar.data.model.ChatMessage
 import com.persona.ar.data.model.MemoryItem
 import com.persona.ar.data.model.PersonaModelManifest
 import com.persona.ar.data.model.PersonaStatus
+import com.persona.ar.data.model.PayAmountDefaults
+import com.persona.ar.data.model.PayOrderStatus
+import com.persona.ar.data.model.PayPhase
+import com.persona.ar.data.model.PayProvider
 import com.persona.ar.data.model.VoiceMode
 
 data class PersonaUiState(
@@ -88,10 +92,27 @@ data class PersonaUiState(
     val authTodayCalls: Long = 0L,
     val authTodayCostFen: Long = 0L,
     val isAuthLoading: Boolean = false,
-    val authMessage: String? = null
+    val authMessage: String? = null,
+    // 充值（支付渠道与订单轮询）：对话框打开、渠道/预设、所选金额与渠道、等待态订单
+    val isPayDialogOpen: Boolean = false,
+    val payPhase: PayPhase = PayPhase.IDLE,
+    val payProviders: List<PayProvider> = emptyList(),
+    val payPresetsFen: List<Long> = PayAmountDefaults.DEFAULT_PRESETS_FEN,
+    val payMinFen: Long = PayAmountDefaults.MIN_FEN,
+    val payMaxFen: Long = PayAmountDefaults.MAX_FEN,
+    val paySelectedAmountFen: Long = PayAmountDefaults.DEFAULT_PRESETS_FEN[2],
+    val paySelectedProviderId: String = "",
+    val payOrderId: String? = null,
+    val payOrderStatus: PayOrderStatus? = null,
+    val payUrlToOpen: String? = null,
+    val payMessage: String? = null
 ) {
     val isLoggedIn: Boolean
         get() = authToken.isNotBlank()
+
+    /** 是否处于外部支付等待态（已下单且未终态）。 */
+    val isPayWaiting: Boolean
+        get() = payPhase == PayPhase.WAITING && !payOrderId.isNullOrBlank()
 }
 
 data class FloatingTouchFxItem(

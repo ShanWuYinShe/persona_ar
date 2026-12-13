@@ -96,6 +96,7 @@ android {
     // Compose 编译器由 org.jetbrains.kotlin.plugin.compose 提供，不再使用 kotlinCompilerExtensionVersion
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     androidResources {
         // GLB 与 .filamat 已是压缩友好的二进制，禁用 AAPT 压缩以便零解压直接读入直接缓冲
