@@ -107,6 +107,7 @@ go run ./cmd/server
 
 #### 生产部署要点
 
+- **支付渠道（可选）**：内置微信 H5、支付宝手机网站与 Mock 三类充值渠道，未配置密钥的渠道自动禁用。微信需商户号/AppID、API 证书序列号与私钥、APIv3 密钥、微信支付平台公钥，并配置 `WECHAT_PAY_*` 与 `NOTIFY_URL`（H5 支付还需在商户平台报备域名）；支付宝需应用签约手机网站支付，配置 `ALIPAY_APP_ID`/`ALIPAY_NOTIFY_URL` 并把应用私钥与支付宝公钥放到 `deploy/secrets/`（容器只读挂载）。回调地址固定为 `https://<域名>/api/v1/pay/notify/wechat` 与 `/api/v1/pay/notify/alipay`。`PAY_MOCK_ENABLED` 仅本地联调，生产必须保持 false；退款与对账尚未实现。
 - **健康检查与版本核对**：`GET /healthz` 返回 `status` / `service` / `version` / `build_commit` / `go_version` / `uptime_seconds` / `llm_mode` / `tts_provider` / `asr_provider`；部署后用 `build_commit` 核对线上跑的提交（镜像构建时由 `APP_COMMIT` 注入，`APP_VERSION` 注入版本），`uptime_seconds` 用来看进程是否刚重启。
 - **请求体上限**：`/api/v1` 下 JSON 请求上限默认 8 MiB（`MAX_REQUEST_BYTES`）、ASR 音频上传（`/api/v1/asr/transcribe`）上限 32 MiB（`server/internal/api/body_limit.go`），超限直接回 413。
 - **IP 限流**：`/api/v1` 按客户端 IP 令牌桶限流，默认 20 req/s、突发 40，可用 `RATE_LIMIT_RPS` / `RATE_LIMIT_BURST` 调整；超额返回 429 `{"error":"rate_limited","retry_after_ms":N}` 并带 `Retry-After` 头。`/healthz` 与 WebSocket 升级请求不限流。
