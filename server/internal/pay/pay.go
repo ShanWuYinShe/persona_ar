@@ -45,16 +45,21 @@ var (
 
 // Order 一张充值订单，存 data/billing/orders.json。ID 同时作为各渠道的 out_trade_no。
 type Order struct {
-	ID              string     `json:"id"`
-	AccountID       string     `json:"account_id"`
-	Provider        string     `json:"provider"`
-	AmountFen       int64      `json:"amount_fen"`
-	Status          string     `json:"status"`
-	ProviderTradeNo string     `json:"provider_trade_no,omitempty"`
-	PayURL          string     `json:"pay_url,omitempty"`
-	CreatedAt       time.Time  `json:"created_at"`
-	PaidAt          *time.Time `json:"paid_at,omitempty"`
-	ExpiresAt       time.Time  `json:"expires_at"`
+	ID              string         `json:"id"`
+	AccountID       string         `json:"account_id"`
+	Provider        string         `json:"provider"`
+	AmountFen       int64          `json:"amount_fen"`
+	Status          string         `json:"status"`
+	ProviderTradeNo string         `json:"provider_trade_no,omitempty"`
+	PayURL          string         `json:"pay_url,omitempty"`
+	CreatedAt       time.Time      `json:"created_at"`
+	PaidAt          *time.Time     `json:"paid_at,omitempty"`
+	ExpiresAt       time.Time      `json:"expires_at"`
+	RefundedFen     int64          `json:"refunded_fen"`
+	RefundStatus    string         `json:"refund_status,omitempty"`
+	RefundNo        string         `json:"refund_no,omitempty"`
+	RefundedAt      *time.Time     `json:"refunded_at,omitempty"`
+	Refunds         []RefundRecord `json:"refunds,omitempty"`
 }
 
 // Store 订单存储（单 mutex + orders.json 原子写）。
@@ -238,6 +243,8 @@ type CreditFunc func(accountID string, amountFen int64, note string) (int64, err
 type Service struct {
 	store     *Store
 	credit    CreditFunc
+	debit     DebitFunc
+	balanceOf func(string) (int64, bool)
 	providers map[string]Provider
 	order     []string
 	ttl       time.Duration
@@ -258,6 +265,12 @@ func NewService(store *Store, credit CreditFunc, providers []Provider, ttl time.
 	}
 	return svc
 }
+
+// SetDebitFunc 注入退款结算扣款（api 层接 billing.DebitByAccountID）。
+func (svc *Service) SetDebitFunc(fn DebitFunc) { svc.debit = fn }
+
+// SetBalanceFunc 注入余额读取（退款前校验用）。
+func (svc *Service) SetBalanceFunc(fn func(string) (int64, bool)) { svc.balanceOf = fn }
 
 func (svc *Service) Providers() []ProviderInfo {
 	out := make([]ProviderInfo, 0, len(svc.order))

@@ -577,3 +577,52 @@ func (s *Store) SummaryStats() (users int, totalBalanceFen, revenueFen int64) {
 	}
 	return users, totalBalanceFen, revenueFen
 }
+
+// DebitByAccountID 按账号 ID 扣减一笔指定类型流水（退款结算用）：余额不足回 ErrInsufficientBalance 且不扣款。
+func (s *Store) DebitByAccountID(accountID string, amountFen int64, ledgerType, note string) (int64, error) {
+	if amountFen <= 0 {
+		return 0, ErrInvalidAmount
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	acc, ok := s.accounts[accountID]
+	if !ok {
+		return 0, ErrUserNotFound
+	}
+	if acc.BalanceFen < amountFen {
+		return acc.BalanceFen, ErrInsufficientBalance
+	}
+	s.applyDeltaLocked(acc, -amountFen, LedgerEntry{Type: ledgerType, Note: note})
+	s.saveAccountsLocked()
+	return acc.BalanceFen, nil
+}
+
+// LedgerDaySums 按 Asia/Shanghai 自然日汇总支付充值与退款流水（对账比对用）：refund 返回正数金额。
+func (s *Store) LedgerDaySums(day string) (paymentFen, refundFen int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, e := range s.ledger {
+		if shanghaiDay(e.TS) != day {
+			continue
+		}
+		if e.Type == LedgerPaymentRecharge {
+			paymentFen += e.DeltaFen
+		} else if e.Type == LedgerPaymentRefund {
+			refundFen += -e.DeltaFen
+		}
+	}
+	return paymentFen, refundFen
+}
+
+// LedgerNotesOnDay 返回某日（Asia/Shanghai）某类型流水的 note 列表（对账差异定位用）。
+func (s *Store) LedgerNotesOnDay(ledgerType, day string) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []string{}
+	for _, e := range s.ledger {
+		if e.Type == ledgerType && shanghaiDay(e.TS) == day {
+			out = append(out, e.Note)
+		}
+	}
+	return out
+}

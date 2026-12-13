@@ -21,8 +21,8 @@ type WechatNotify struct {
 	AmountFen     int64
 }
 
-// VerifyNotify 验签（平台公钥）并 AES-256-GCM 解密 resource，返回交易字段。失败统一包装 ErrNotifyValidation。
-func (p *WechatProvider) VerifyNotify(headers map[string]string, body []byte) (*WechatNotify, error) {
+// decryptNotifyResource 验签后解密 resource 明文（交易/退款回调共用）。
+func (p *WechatProvider) decryptNotifyResource(headers map[string]string, body []byte) ([]byte, error) {
 	if p.pub == nil {
 		return nil, fmt.Errorf("%w: 平台公钥未配置", ErrNotifyValidation)
 	}
@@ -74,6 +74,15 @@ func (p *WechatProvider) VerifyNotify(headers map[string]string, body []byte) (*
 	plain, err := gcm.Open(nil, []byte(envelope.Resource.Nonce), ciphertext, []byte(envelope.Resource.AssociatedData))
 	if err != nil {
 		return nil, fmt.Errorf("%w: 回调解密失败", ErrNotifyValidation)
+	}
+	return plain, nil
+}
+
+// VerifyNotify 验签（平台公钥）并 AES-256-GCM 解密 resource，返回交易字段。失败统一包装 ErrNotifyValidation。
+func (p *WechatProvider) VerifyNotify(headers map[string]string, body []byte) (*WechatNotify, error) {
+	plain, err := p.decryptNotifyResource(headers, body)
+	if err != nil {
+		return nil, err
 	}
 	var tx struct {
 		AppID         string `json:"appid"`

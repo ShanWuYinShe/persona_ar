@@ -24,26 +24,28 @@ const (
 	LedgerTopup           = "topup"
 	LedgerAdminAdjust     = "admin_adjust"
 	LedgerPaymentRecharge = "payment_recharge"
+	LedgerPaymentRefund   = "payment_refund"
 	LedgerCheckinBonus    = "checkin_bonus"
 	LedgerInviteBonus     = "invite_bonus"
 )
 
 var (
-	ErrUsernameTaken      = errors.New("用户名已存在")
-	ErrUserNotFound       = errors.New("用户不存在")
-	ErrInvalidCredentials = errors.New("用户名或密码不正确")
-	ErrInvalidUsername    = errors.New("用户名需为 3-32 位字母、数字或下划线")
-	ErrInvalidPassword    = errors.New("密码需为 8-64 位")
-	ErrInvalidAmount      = errors.New("金额不合法")
-	ErrInvalidCode        = errors.New("兑换码无效")
-	ErrCodeUsed           = errors.New("兑换码已被使用")
-	ErrInvalidToken       = errors.New("登录凭证无效")
-	ErrTokenExpired       = errors.New("登录已过期")
-	ErrTokenRevoked       = errors.New("登录凭证已失效")
-	ErrAccountBanned      = errors.New("账号已被封禁")
-	ErrInvalidInviteCode  = errors.New("邀请码无效")
-	ErrSamePassword       = errors.New("新密码不能与旧密码相同")
-	ErrAlreadyCheckedIn   = errors.New("今日已签到")
+	ErrUsernameTaken       = errors.New("用户名已存在")
+	ErrUserNotFound        = errors.New("用户不存在")
+	ErrInvalidCredentials  = errors.New("用户名或密码不正确")
+	ErrInvalidUsername     = errors.New("用户名需为 3-32 位字母、数字或下划线")
+	ErrInvalidPassword     = errors.New("密码需为 8-64 位")
+	ErrInvalidAmount       = errors.New("金额不合法")
+	ErrInvalidCode         = errors.New("兑换码无效")
+	ErrCodeUsed            = errors.New("兑换码已被使用")
+	ErrInvalidToken        = errors.New("登录凭证无效")
+	ErrTokenExpired        = errors.New("登录已过期")
+	ErrTokenRevoked        = errors.New("登录凭证已失效")
+	ErrAccountBanned       = errors.New("账号已被封禁")
+	ErrInvalidInviteCode   = errors.New("邀请码无效")
+	ErrSamePassword        = errors.New("新密码不能与旧密码相同")
+	ErrAlreadyCheckedIn    = errors.New("今日已签到")
+	ErrInsufficientBalance = errors.New("余额不足")
 )
 
 // Account 账号（持久化到 accounts.json，含密码哈希，绝不回显给客户端）。

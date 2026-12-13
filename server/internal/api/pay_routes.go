@@ -38,11 +38,11 @@ func newPayService() *pay.Service {
 			AppID: cfg.WechatPayAppID, MchID: cfg.WechatPayMchID, SerialNo: cfg.WechatPaySerialNo,
 			PrivateKeyPath: cfg.WechatPayPrivateKeyPath, APIV3Key: cfg.WechatPayAPIv3Key,
 			PlatformPublicKeyPath: cfg.WechatPayPlatformPublicKeyPath, PlatformPublicKeyPEM: cfg.WechatPayPlatformPublicKey,
-			NotifyURL: cfg.WechatPayNotifyURL, APIBase: cfg.WechatPayAPIBase,
+			NotifyURL: cfg.WechatPayNotifyURL, RefundNotifyURL: cfg.WechatPayRefundNotifyURL, APIBase: cfg.WechatPayAPIBase,
 		}
 		alipayCfg = pay.AlipayConfig{
 			AppID: cfg.AlipayAppID, PrivateKeyPath: cfg.AlipayPrivateKeyPath, PublicKeyPath: cfg.AlipayPublicKeyPath,
-			NotifyURL: cfg.AlipayNotifyURL, Gateway: cfg.AlipayGateway, ReturnURL: cfg.AlipayReturnURL,
+			NotifyURL: cfg.AlipayNotifyURL, Gateway: cfg.AlipayGateway, ReturnURL: cfg.AlipayReturnURL, RefundNotifyURL: cfg.AlipayRefundNotifyURL,
 		}
 		mockEnabled = cfg.PayMockEnabled
 		ttl = time.Duration(cfg.PayOrderTTLSeconds) * time.Second
@@ -59,7 +59,14 @@ func newPayService() *pay.Service {
 	if billing.DefaultStore != nil {
 		payDir = billing.DefaultStore.Dir()
 	}
-	return pay.NewService(pay.NewStore(payDir), credit, providers, ttl)
+	svc := pay.NewService(pay.NewStore(payDir), credit, providers, ttl)
+	svc.SetDebitFunc(func(accountID string, amountFen int64, note string) (int64, error) {
+		return billing.DefaultStore.DebitByAccountID(accountID, amountFen, billing.LedgerPaymentRefund, note)
+	})
+	svc.SetBalanceFunc(func(accountID string) (int64, bool) {
+		return billing.DefaultStore.Balance(accountID)
+	})
+	return svc
 }
 
 func RegisterPayRoutes(rg *gin.RouterGroup, svc *pay.Service) {
@@ -72,6 +79,7 @@ func RegisterPayRoutes(rg *gin.RouterGroup, svc *pay.Service) {
 		group.GET("/orders/:order_id", requireLoginMiddleware(), func(c *gin.Context) { handleGetPayOrder(c, svc) })
 		group.POST("/mock/:order_id/pay", requireLoginMiddleware(), func(c *gin.Context) { handleMockPay(c, svc) })
 		group.POST("/notify/wechat", func(c *gin.Context) { handleWechatNotify(c, svc) })
+		group.POST("/notify/wechat/refund", func(c *gin.Context) { handleWechatRefundNotify(c, svc) })
 		group.POST("/notify/alipay", func(c *gin.Context) { handleAlipayNotify(c, svc) })
 	}
 }
@@ -185,6 +193,31 @@ func handleWechatNotify(c *gin.Context, svc *pay.Service) {
 			status = http.StatusServiceUnavailable
 		} else {
 			log.Printf("[pay][warn] 微信回调拒绝: %v", err)
+		}
+		c.JSON(status, gin.H{"code": "FAIL", "message": "处理失败"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"code": "SUCCESS", "message": "成功"})
+}
+
+func handleWechatRefundNotify(c *gin.Context, svc *pay.Service) {
+	body, err := io.ReadAll(c.Request.Body)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"code": "FAIL", "message": "读取报文失败"})
+		return
+	}
+	headers := map[string]string{
+		"Wechatpay-Timestamp": c.GetHeader("Wechatpay-Timestamp"),
+		"Wechatpay-Nonce":     c.GetHeader("Wechatpay-Nonce"),
+		"Wechatpay-Signature": c.GetHeader("Wechatpay-Signature"),
+		"Wechatpay-Serial":    c.GetHeader("Wechatpay-Serial"),
+	}
+	if err := svc.HandleWechatRefundNotify(headers, body); err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, pay.ErrProviderUnavailable) {
+			status = http.StatusServiceUnavailable
+		} else {
+			log.Printf("[pay][warn] 微信退款回调拒绝: %v", err)
 		}
 		c.JSON(status, gin.H{"code": "FAIL", "message": "处理失败"})
 		return
