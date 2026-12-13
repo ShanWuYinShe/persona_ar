@@ -27,6 +27,13 @@ import (
 func setupTestRouter() *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
+	// 测试装配注入：既有用例默认带测试账号登录态过计费闸门；计费专项用例用 setupRawRouter（不注入）验证 401/402。
+	r.Use(func(c *gin.Context) {
+		if c.GetHeader("Authorization") == "" && testHarnessToken != "" {
+			c.Request.Header.Set("Authorization", "Bearer "+testHarnessToken)
+		}
+		c.Next()
+	})
 	api.RegisterRoutes(r)
 	return r
 }
@@ -777,6 +784,7 @@ func TestVisionInteractAndFallback(t *testing.T) {
 
 	req, _ := http.NewRequest("POST", "/api/v1/vision/interact", bytes.NewBuffer(bodyBytes))
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+testHarnessToken)
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 

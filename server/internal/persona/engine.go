@@ -3,6 +3,7 @@ package persona
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/ShanWuYinShe/persona_ar/server/internal/billing"
 	"github.com/ShanWuYinShe/persona_ar/server/internal/config"
 	"github.com/ShanWuYinShe/persona_ar/server/internal/llm"
 	"github.com/ShanWuYinShe/persona_ar/server/internal/model"
@@ -485,14 +487,19 @@ func (e *Engine) ChatWithPersonaVoice(ctx context.Context, userID, personaID, me
 
 	persona, stateSnap := e.prepareTurnSnapshot(userID, personaID, personaName, personaDesc)
 	resolvedVoice := resolveRequestVoice(personaID, persona, voice, gender)
+	accountID := billing.AccountIDFromContext(ctx)
 
 	if client := llm.DefaultManager.GetClient(); client != nil && llm.DefaultManager.TryAcquireCall(userID) {
-		res, err := e.callLLM(ctx, client, persona, stateSnap, message)
+		res, usage, err := e.callLLM(ctx, client, persona, stateSnap, message, accountID)
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		var insufficient *InsufficientBalanceError
+		if errors.As(err, &insufficient) {
+			return nil, err
+		}
 		if err == nil && strings.TrimSpace(res) != "" {
-			return e.commitLLMResponse(ctx, userID, persona, message, res, true, "", resolvedVoice)
+			return e.commitLLMResponse(ctx, userID, persona, message, res, true, "", resolvedVoice, accountID, usage)
 		}
 		if err != nil {
 			log.Printf("[LLM Fallback] API error: %v, falling back to heuristic engine", err)
@@ -502,7 +509,7 @@ func (e *Engine) ChatWithPersonaVoice(ctx context.Context, userID, personaID, me
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return e.heuristicChat(ctx, userID, persona, message, resolvedVoice)
+	return e.heuristicChat(ctx, userID, persona, message, resolvedVoice, accountID)
 }
 
 func (e *Engine) ChatStream(userID, message string, onChunk func(string)) (*model.ChatResponse, error) {
@@ -542,15 +549,19 @@ func (e *Engine) ChatStreamWithPersonaVoice(ctx context.Context, userID, persona
 			return nil
 		}
 
-		err := e.streamLLM(ctx, client, persona, stateSnap, message, streamHandler)
+		usage, err := e.streamLLM(ctx, client, persona, stateSnap, message, billing.AccountIDFromContext(ctx), streamHandler)
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
+		}
+		var insufficient *InsufficientBalanceError
+		if errors.As(err, &insufficient) {
+			return nil, err
 		}
 		if err == nil && strings.TrimSpace(rawBuilder.String()) != "" {
 			if rem := filter.Flush(); rem != "" && onChunk != nil {
 				onChunk(rem)
 			}
-			return e.commitLLMResponse(ctx, userID, persona, message, rawBuilder.String(), true, "", resolvedVoice)
+			return e.commitLLMResponse(ctx, userID, persona, message, rawBuilder.String(), true, "", resolvedVoice, billing.AccountIDFromContext(ctx), usage)
 		}
 		if err != nil {
 			log.Printf("[LLM Fallback Stream] API error: %v, falling back to heuristic engine", err)
@@ -560,7 +571,7 @@ func (e *Engine) ChatStreamWithPersonaVoice(ctx context.Context, userID, persona
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	resp, err := e.heuristicChat(ctx, userID, persona, message, resolvedVoice)
+	resp, err := e.heuristicChat(ctx, userID, persona, message, resolvedVoice, billing.AccountIDFromContext(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -570,7 +581,7 @@ func (e *Engine) ChatStreamWithPersonaVoice(ctx context.Context, userID, persona
 	return resp, nil
 }
 
-func (e *Engine) heuristicChat(ctx context.Context, userID string, persona PersonaDefinition, message string, voice string) (*model.ChatResponse, error) {
+func (e *Engine) heuristicChat(ctx context.Context, userID string, persona PersonaDefinition, message string, voice string, accountID string) (*model.ChatResponse, error) {
 	msg := strings.ToLower(strings.TrimSpace(message))
 	affinityDelta := 1
 	mood := ""
@@ -790,6 +801,7 @@ func (e *Engine) heuristicChat(ctx context.Context, userID string, persona Perso
 		AffinityChange:  affinityDelta,
 		CurrentAffinity: currAffinity,
 		Mood:            currMood,
+		BalanceFen:      balanceOf(accountID),
 	}, nil
 }
 
@@ -986,22 +998,39 @@ func llmTimeout() time.Duration {
 	return timeout
 }
 
-func (e *Engine) callLLM(parentCtx context.Context, client llm.Client, persona PersonaDefinition, stateSnap *UserState, message string) (string, error) {
+func (e *Engine) callLLM(parentCtx context.Context, client llm.Client, persona PersonaDefinition, stateSnap *UserState, message string, accountID string) (string, llm.Usage, error) {
 	llmMessages, opts := e.buildLLMContext(persona, stateSnap, message)
 
 	ctx, cancel := context.WithTimeout(parentCtx, llmTimeout())
 	defer cancel()
 
-	return client.Complete(ctx, llmMessages, opts)
+	return completeWithBilling(ctx, client, llmMessages, opts, accountID)
 }
 
-func (e *Engine) streamLLM(parentCtx context.Context, client llm.Client, persona PersonaDefinition, stateSnap *UserState, message string, onChunk func(string) error) error {
+func (e *Engine) streamLLM(parentCtx context.Context, client llm.Client, persona PersonaDefinition, stateSnap *UserState, message string, accountID string, onChunk func(string) error) (llm.Usage, error) {
 	llmMessages, opts := e.buildLLMContext(persona, stateSnap, message)
+	if err := preauthorizeLLM(accountID, llmMessages, opts); err != nil {
+		return llm.Usage{}, err
+	}
 
 	ctx, cancel := context.WithTimeout(parentCtx, llmTimeout())
 	defer cancel()
 
-	return client.Stream(ctx, llmMessages, opts, onChunk)
+	var accumulated strings.Builder
+	wrapped := func(chunk string) error {
+		accumulated.WriteString(chunk)
+		return onChunk(chunk)
+	}
+	if uc, ok := client.(llm.UsageClient); ok {
+		usage, err := uc.StreamWithUsage(ctx, llmMessages, opts, wrapped)
+		if err == nil && !usage.Reported {
+			usage.PromptTokens = estimatePromptTokens(llmMessages)
+			usage.CompletionTokens = estimateTokens(accumulated.String())
+		}
+		return usage, err
+	}
+	err := client.Stream(ctx, llmMessages, opts, wrapped)
+	return llm.Usage{PromptTokens: estimatePromptTokens(llmMessages), CompletionTokens: estimateTokens(accumulated.String())}, err
 }
 
 func sanitizeEmotion(raw string) model.EmotionType {
@@ -1028,7 +1057,7 @@ func sanitizeExpression(raw string) string {
 	return "SMILE"
 }
 
-func (e *Engine) commitLLMResponse(ctx context.Context, userID string, persona PersonaDefinition, userMessage, rawText string, extractPrefs bool, moodOverride string, voice string) (*model.ChatResponse, error) {
+func (e *Engine) commitLLMResponse(ctx context.Context, userID string, persona PersonaDefinition, userMessage, rawText string, extractPrefs bool, moodOverride string, voice string, accountID string, usage llm.Usage) (*model.ChatResponse, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -1082,7 +1111,7 @@ func (e *Engine) commitLLMResponse(ctx context.Context, userID string, persona P
 		return nil, err
 	}
 
-	return &model.ChatResponse{
+	resp := &model.ChatResponse{
 		Text:            cleanText,
 		Emotion:         emotion,
 		Action:          action,
@@ -1092,7 +1121,11 @@ func (e *Engine) commitLLMResponse(ctx context.Context, userID string, persona P
 		AffinityChange:  2,
 		CurrentAffinity: currAffinity,
 		Mood:            currMood,
-	}, nil
+	}
+	if accountID != "" {
+		resp.BalanceFen = settleLLMCharge(accountID, usage)
+	}
+	return resp, nil
 }
 
 // VisionChat 处理多模态实景视野交互，将摄像头采集的现实物理画面与虚拟模型的情感大脑深度交融
@@ -1116,6 +1149,7 @@ func (e *Engine) VisionChatWithPersonaVoice(ctx context.Context, userID, persona
 
 	persona, stateSnap := e.prepareTurnSnapshot(userID, personaID, personaName, personaDesc)
 	resolvedVoice := resolveRequestVoice(personaID, persona, voice, gender)
+	accountID := billing.AccountIDFromContext(ctx)
 
 	userPrompt := strings.TrimSpace(prompt)
 	if userPrompt == "" {
@@ -1133,13 +1167,17 @@ func (e *Engine) VisionChatWithPersonaVoice(ctx context.Context, userID, persona
 		}
 
 		reqCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		res, err := client.Complete(reqCtx, llmMessages, opts)
+		res, usage, err := completeWithBilling(reqCtx, client, llmMessages, opts, accountID)
 		cancel()
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		var insufficient *InsufficientBalanceError
+		if errors.As(err, &insufficient) {
+			return nil, err
+		}
 		if err == nil && strings.TrimSpace(res) != "" {
-			return e.commitLLMResponse(ctx, userID, persona, "[实景视野交互] "+userPrompt, res, false, "实景视野交互", resolvedVoice)
+			return e.commitLLMResponse(ctx, userID, persona, "[实景视野交互] "+userPrompt, res, false, "实景视野交互", resolvedVoice, accountID, usage)
 		}
 		log.Printf("[Vision LLM Fallback] Multimodal API failed: %v, falling back to heuristic vision engine", err)
 	}
@@ -1147,10 +1185,10 @@ func (e *Engine) VisionChatWithPersonaVoice(ctx context.Context, userID, persona
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return e.heuristicVisionChat(ctx, userID, persona, userPrompt, resolvedVoice)
+	return e.heuristicVisionChat(ctx, userID, persona, userPrompt, resolvedVoice, accountID)
 }
 
-func (e *Engine) heuristicVisionChat(ctx context.Context, userID string, persona PersonaDefinition, prompt string, voice string) (*model.ChatResponse, error) {
+func (e *Engine) heuristicVisionChat(ctx context.Context, userID string, persona PersonaDefinition, prompt string, voice string, accountID string) (*model.ChatResponse, error) {
 	var text string
 	emotion := model.EmotionJoy
 	action := model.ActionWave
@@ -1197,5 +1235,6 @@ func (e *Engine) heuristicVisionChat(ctx context.Context, userID string, persona
 		AffinityChange:  3,
 		CurrentAffinity: currAffinity,
 		Mood:            currMood,
+		BalanceFen:      balanceOf(accountID),
 	}, nil
 }

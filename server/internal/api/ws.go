@@ -14,6 +14,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	"github.com/ShanWuYinShe/persona_ar/server/internal/asr"
+	"github.com/ShanWuYinShe/persona_ar/server/internal/billing"
 	"github.com/ShanWuYinShe/persona_ar/server/internal/persona"
 )
 
@@ -44,7 +45,19 @@ func handleContinuousWebSocket(c *gin.Context) {
 	}
 	defer conn.Close()
 
-	connCtx, connCancel := context.WithCancel(context.Background())
+	// 连麦计费闸门：握手后校验登录与余额，未登录以 4401、余额不足以 4402 私有关闭码关连接。
+	// token 取 Authorization 头或 ?token=（见 bearerToken）；通过后账号进入连接 context，每轮预授权/结算都认它。
+	wsAccount, wsAuthed := resolveAccountToken(bearerToken(c))
+	if !wsAuthed {
+		_ = conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(4401, "login_required"))
+		return
+	}
+	if wsAccount.BalanceFen <= 0 {
+		_ = conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(4402, "insufficient_balance"))
+		return
+	}
+
+	connCtx, connCancel := context.WithCancel(billing.WithAccountID(context.Background(), wsAccount.ID))
 	var turnWg sync.WaitGroup
 	defer func() {
 		connCancel()
@@ -149,6 +162,16 @@ func handleContinuousWebSocket(c *gin.Context) {
 			if errors.Is(err, context.Canceled) || !isTurnCurrent(turnID, turnCtx) {
 				return
 			}
+			var insufficient *persona.InsufficientBalanceError
+			if errors.As(err, &insufficient) {
+				sendTurnJSON(turnID, turnCtx, gin.H{
+					"type":        "error",
+					"code":        "insufficient_balance",
+					"balance_fen": insufficient.BalanceFen,
+					"error":       "余额不足",
+				})
+				return
+			}
 			sendTurnJSON(turnID, turnCtx, gin.H{
 				"type":  "error",
 				"error": err.Error(),
@@ -168,6 +191,7 @@ func handleContinuousWebSocket(c *gin.Context) {
 			"affinity_change":  resp.AffinityChange,
 			"current_affinity": resp.CurrentAffinity,
 			"mood":             resp.Mood,
+			"balance_fen":      resp.BalanceFen,
 		})
 	}
 

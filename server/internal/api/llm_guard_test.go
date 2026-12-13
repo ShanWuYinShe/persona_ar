@@ -9,9 +9,12 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/ShanWuYinShe/persona_ar/server/internal/billing"
 	"github.com/ShanWuYinShe/persona_ar/server/internal/config"
 	"github.com/ShanWuYinShe/persona_ar/server/internal/llm"
 )
+
+var guardAuthToken string
 
 func setAllowClientLLMConfigForTest(t *testing.T, v bool) {
 	t.Helper()
@@ -25,6 +28,15 @@ func setupGuardRouter(t *testing.T) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	llm.DefaultManager.Configure(llm.ProviderConfig{Provider: "mock"})
 	t.Cleanup(func() { llm.DefaultManager.Configure(llm.ProviderConfig{Provider: "mock"}) })
+	// 聊天接口现要求登录：装临时计费存储与测试账号，doGuardJSON 自动带上 token。
+	oldStore := billing.DefaultStore
+	billing.DefaultStore = billing.NewStore(t.TempDir(), "guard-test-secret", 100)
+	t.Cleanup(func() { billing.DefaultStore = oldStore })
+	_, tok, err := billing.DefaultStore.Register("guarduser", "password123")
+	if err != nil {
+		t.Fatalf("注册守卫测试账号失败：%v", err)
+	}
+	guardAuthToken = tok
 	r := gin.New()
 	RegisterRoutes(r)
 	return r
@@ -35,6 +47,9 @@ func doGuardJSON(t *testing.T, r *gin.Engine, method, path, body string) *httpte
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if guardAuthToken != "" {
+		req.Header.Set("Authorization", "Bearer "+guardAuthToken)
 	}
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)

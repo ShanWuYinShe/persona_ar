@@ -74,6 +74,12 @@ func formatMessagesForOpenAI(messages []Message) []map[string]interface{} {
 }
 
 func (c *OpenAICompatibleClient) Complete(ctx context.Context, messages []Message, opts *ChatOptions) (string, error) {
+	text, _, err := c.CompleteWithUsage(ctx, messages, opts)
+	return text, err
+}
+
+// CompleteWithUsage 同 Complete，但额外回报上游返回的 usage。
+func (c *OpenAICompatibleClient) CompleteWithUsage(ctx context.Context, messages []Message, opts *ChatOptions) (string, Usage, error) {
 	temp := float32(0.7)
 	maxTokens := 300
 	if opts != nil {
@@ -94,13 +100,13 @@ func (c *OpenAICompatibleClient) Complete(ctx context.Context, messages []Messag
 
 	bodyBytes, err := json.Marshal(payload)
 	if err != nil {
-		return "", fmt.Errorf("marshal payload failed: %w", err)
+		return "", Usage{}, fmt.Errorf("marshal payload failed: %w", err)
 	}
 
 	reqURL := c.baseURL + "/chat/completions"
 	req, err := http.NewRequestWithContext(ctx, "POST", reqURL, bytes.NewBuffer(bodyBytes))
 	if err != nil {
-		return "", fmt.Errorf("create request failed: %w", err)
+		return "", Usage{}, fmt.Errorf("create request failed: %w", err)
 	}
 
 	req.Header.Set("Content-Type", "application/json")
@@ -110,13 +116,13 @@ func (c *OpenAICompatibleClient) Complete(ctx context.Context, messages []Messag
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("request failed: %w", err)
+		return "", Usage{}, fmt.Errorf("request failed: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		respBody, _ := io.ReadAll(resp.Body)
-		return "", fmt.Errorf("llm api error: code=%d, body=%s", resp.StatusCode, string(respBody))
+		return "", Usage{}, fmt.Errorf("llm api error: code=%d, body=%s", resp.StatusCode, string(respBody))
 	}
 
 	var res struct {
@@ -125,20 +131,41 @@ func (c *OpenAICompatibleClient) Complete(ctx context.Context, messages []Messag
 				Content string `json:"content"`
 			} `json:"message"`
 		} `json:"choices"`
+		Usage *struct {
+			PromptTokens     int `json:"prompt_tokens"`
+			CompletionTokens int `json:"completion_tokens"`
+			TotalTokens      int `json:"total_tokens"`
+		} `json:"usage"`
 	}
 
 	if err := json.NewDecoder(resp.Body).Decode(&res); err != nil {
-		return "", fmt.Errorf("decode response failed: %w", err)
+		return "", Usage{}, fmt.Errorf("decode response failed: %w", err)
 	}
 
 	if len(res.Choices) == 0 {
-		return "", fmt.Errorf("empty choices from llm api")
+		return "", Usage{}, fmt.Errorf("empty choices from llm api")
 	}
 
-	return strings.TrimSpace(res.Choices[0].Message.Content), nil
+	usage := Usage{}
+	if res.Usage != nil {
+		usage.PromptTokens = res.Usage.PromptTokens
+		usage.CompletionTokens = res.Usage.CompletionTokens
+		usage.TotalTokens = res.Usage.TotalTokens
+		if usage.CompletionTokens == 0 && usage.TotalTokens > usage.PromptTokens {
+			usage.CompletionTokens = usage.TotalTokens - usage.PromptTokens
+		}
+		usage.Reported = usage.PromptTokens > 0 || usage.CompletionTokens > 0 || usage.TotalTokens > 0
+	}
+	return strings.TrimSpace(res.Choices[0].Message.Content), usage, nil
 }
 
 func (c *OpenAICompatibleClient) Stream(ctx context.Context, messages []Message, opts *ChatOptions, onChunk func(chunk string) error) error {
+	_, err := c.StreamWithUsage(ctx, messages, opts, onChunk)
+	return err
+}
+
+// StreamWithUsage 同 Stream，但请求上游附带 usage 并回报（流结束 chunk 的 usage 字段）。
+func (c *OpenAICompatibleClient) StreamWithUsage(ctx context.Context, messages []Message, opts *ChatOptions, onChunk func(chunk string) error) (Usage, error) {
 	temp := float32(0.7)
 	maxTokens := 300
 	if opts != nil {
@@ -156,17 +183,20 @@ func (c *OpenAICompatibleClient) Stream(ctx context.Context, messages []Message,
 		"temperature": temp,
 		"max_tokens":  maxTokens,
 		"stream":      true,
+		"stream_options": map[string]interface{}{
+			"include_usage": true,
+		},
 	}
 
 	bodyBytes, err := json.Marshal(payload)
 	if err != nil {
-		return fmt.Errorf("marshal payload failed: %w", err)
+		return Usage{}, fmt.Errorf("marshal payload failed: %w", err)
 	}
 
 	reqURL := c.baseURL + "/chat/completions"
 	req, err := http.NewRequestWithContext(ctx, "POST", reqURL, bytes.NewBuffer(bodyBytes))
 	if err != nil {
-		return fmt.Errorf("create request failed: %w", err)
+		return Usage{}, fmt.Errorf("create request failed: %w", err)
 	}
 
 	req.Header.Set("Content-Type", "application/json")
@@ -177,15 +207,16 @@ func (c *OpenAICompatibleClient) Stream(ctx context.Context, messages []Message,
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("request failed: %w", err)
+		return Usage{}, fmt.Errorf("request failed: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		respBody, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("llm api error: code=%d, body=%s", resp.StatusCode, string(respBody))
+		return Usage{}, fmt.Errorf("llm api error: code=%d, body=%s", resp.StatusCode, string(respBody))
 	}
 
+	var usage Usage
 	reader := bufio.NewReader(resp.Body)
 	for {
 		line, err := reader.ReadString('\n')
@@ -193,7 +224,7 @@ func (c *OpenAICompatibleClient) Stream(ctx context.Context, messages []Message,
 			if err == io.EOF {
 				break
 			}
-			return fmt.Errorf("read stream line failed: %w", err)
+			return Usage{}, fmt.Errorf("read stream line failed: %w", err)
 		}
 
 		line = strings.TrimSpace(line)
@@ -212,18 +243,32 @@ func (c *OpenAICompatibleClient) Stream(ctx context.Context, messages []Message,
 					Content string `json:"content"`
 				} `json:"delta"`
 			} `json:"choices"`
+			Usage *struct {
+				PromptTokens     int `json:"prompt_tokens"`
+				CompletionTokens int `json:"completion_tokens"`
+				TotalTokens      int `json:"total_tokens"`
+			} `json:"usage"`
 		}
 
 		if err := json.Unmarshal([]byte(dataPayload), &chunk); err == nil {
+			if chunk.Usage != nil {
+				usage.PromptTokens = chunk.Usage.PromptTokens
+				usage.CompletionTokens = chunk.Usage.CompletionTokens
+				usage.TotalTokens = chunk.Usage.TotalTokens
+				if usage.CompletionTokens == 0 && usage.TotalTokens > usage.PromptTokens {
+					usage.CompletionTokens = usage.TotalTokens - usage.PromptTokens
+				}
+				usage.Reported = usage.PromptTokens > 0 || usage.CompletionTokens > 0 || usage.TotalTokens > 0
+			}
 			if len(chunk.Choices) > 0 && chunk.Choices[0].Delta.Content != "" {
 				if err := onChunk(chunk.Choices[0].Delta.Content); err != nil {
-					return err
+					return usage, err
 				}
 			}
 		}
 	}
 
-	return nil
+	return usage, nil
 }
 
 func (c *OpenAICompatibleClient) TestConnection(ctx context.Context) error {
