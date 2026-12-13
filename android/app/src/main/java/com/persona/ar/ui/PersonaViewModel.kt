@@ -51,6 +51,7 @@ import com.persona.ar.data.space.SpaceTransform
 import com.persona.ar.data.model.ActionType
 import com.persona.ar.data.model.AuthErrorKind
 import com.persona.ar.data.model.AuthException
+import com.persona.ar.data.model.BillingLedgerPolicy
 import com.persona.ar.data.model.BubbleDisplayMode
 import com.persona.ar.data.model.ChatMessage
 import com.persona.ar.data.model.EmotionType
@@ -211,7 +212,11 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
                 bondLevelTitle = getBondTitleForLevel(snapshot.bondLevel),
                 authToken = snapshot.authToken,
                 authUsername = snapshot.authUsername,
-                balanceFen = snapshot.balanceFen
+                balanceFen = snapshot.balanceFen,
+                inviteCode = snapshot.inviteCode,
+                checkinCheckedInToday = snapshot.checkinCheckedInToday,
+                checkinAmountFen = snapshot.checkinAmountFen,
+                checkinStreak = snapshot.checkinStreak
             )
         }
     }
@@ -244,7 +249,11 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
                 bondExpNext = state.bondExpNext,
                 authToken = state.authToken,
                 authUsername = state.authUsername,
-                balanceFen = state.balanceFen
+                balanceFen = state.balanceFen,
+                inviteCode = state.inviteCode,
+                checkinCheckedInToday = state.checkinCheckedInToday,
+                checkinAmountFen = state.checkinAmountFen,
+                checkinStreak = state.checkinStreak
             )
         )
     }
@@ -870,10 +879,55 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
 
     private fun handleAuthError(error: AuthException) {
         when (error.kind) {
+            AuthErrorKind.ACCOUNT_BANNED, AuthErrorKind.TOKEN_REVOKED -> handleSessionInvalidation(error)
             AuthErrorKind.LOGIN_REQUIRED, AuthErrorKind.INVALID_CREDENTIALS -> notifyLoginRequired()
             AuthErrorKind.INSUFFICIENT_BALANCE -> notifyInsufficientBalance(error.balanceFen)
             else -> _uiState.update { it.copy(errorMessage = error.message) }
         }
+    }
+
+    /** 封禁/令牌失效的统一收尾：提示 + 清本地 token 回未登录（账单/邀请/签到状态一并清）。返回 true 表示已处理。 */
+    private fun handleSessionInvalidation(error: AuthException): Boolean {
+        if (error.kind != AuthErrorKind.ACCOUNT_BANNED && error.kind != AuthErrorKind.TOKEN_REVOKED) return false
+        clearAllSessionState(error.message)
+        _uiState.update { it.copy(errorMessage = error.message) }
+        return true
+    }
+
+    private fun clearAllSessionState(authMessage: String? = null) {
+        ApiClient.authToken = ""
+        payPollJob?.cancel()
+        payPollJob = null
+        _uiState.update { current ->
+            current.copy(
+                authToken = "",
+                authUsername = "",
+                balanceFen = 0L,
+                authTodayCalls = 0L,
+                authTodayCostFen = 0L,
+                inviteCode = "",
+                checkinCheckedInToday = false,
+                checkinAmountFen = 0L,
+                checkinStreak = 0,
+                isCheckinLoading = false,
+                isAuthLoading = false,
+                authMessage = authMessage,
+                authSuccessMessage = null,
+                isLedgerOpen = false,
+                ledgerEntries = emptyList(),
+                ledgerHasMore = false,
+                isLedgerLoading = false,
+                isLedgerLoadingMore = false,
+                ledgerError = null,
+                isPayDialogOpen = false,
+                payPhase = PayPhase.IDLE,
+                payOrderId = null,
+                payOrderStatus = null,
+                payUrlToOpen = null,
+                payMessage = null
+            )
+        }
+        persistCurrentSettings()
     }
 
     // 发送前闸门：已登录或已配置本机 LLM 时放行；两者皆无时提示登录、不发请求。
@@ -884,19 +938,20 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
         return true
     }
 
-    fun register(username: String, password: String) = authWithCredentials(username, password, register = true)
+    fun register(username: String, password: String, inviteCode: String = "") =
+        authWithCredentials(username, password, register = true, inviteCode = inviteCode)
 
     fun login(username: String, password: String) = authWithCredentials(username, password, register = false)
 
-    private fun authWithCredentials(username: String, password: String, register: Boolean) {
+    private fun authWithCredentials(username: String, password: String, register: Boolean, inviteCode: String = "") {
         val name = username.trim()
         if (name.isEmpty() || password.isEmpty()) {
             _uiState.update { it.copy(authMessage = "请输入用户名和密码") }
             return
         }
-        _uiState.update { it.copy(isAuthLoading = true, authMessage = null) }
+        _uiState.update { it.copy(isAuthLoading = true, authMessage = null, authSuccessMessage = null) }
         viewModelScope.launch {
-            val result = if (register) repository.register(name, password) else repository.login(name, password)
+            val result = if (register) repository.register(name, password, inviteCode) else repository.login(name, password)
             result.fold(
                 onSuccess = { resp ->
                     val token = resp.token.trim()
@@ -907,18 +962,27 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
                     ApiClient.authToken = token
                     val account = resp.account
                     _uiState.update { current ->
+                        val checkin = account?.checkin
                         current.copy(
                             isAuthLoading = false,
                             authToken = token,
                             authUsername = account?.username?.takeIf { it.isNotBlank() } ?: name,
                             balanceFen = account?.balanceFen ?: current.balanceFen,
+                            inviteCode = account?.inviteCode?.takeIf { it.isNotBlank() } ?: current.inviteCode,
+                            checkinCheckedInToday = checkin?.checkedInToday ?: current.checkinCheckedInToday,
+                            checkinAmountFen = checkin?.amountFen ?: current.checkinAmountFen,
+                            checkinStreak = checkin?.streak ?: current.checkinStreak,
                             authMessage = null
                         )
                     }
                     resetAuthPrompt()
                     persistCurrentSettings()
+                    // 登录/注册响应的 account 可能不带邀请码与签到状态，紧接着用 /auth/me 补齐
+                    refreshAuthMe()
                 },
                 onFailure = { e ->
+                    val authError = e as? AuthException
+                    if (authError != null && handleSessionInvalidation(authError)) return@fold
                     _uiState.update { current ->
                         current.copy(
                             isAuthLoading = false,
@@ -936,24 +1000,28 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
             repository.me().fold(
                 onSuccess = { resp ->
                     val account = resp.account
+                    val checkin = resp.checkin ?: account?.checkin
+                    val inviteCode = account?.inviteCode?.takeIf { it.isNotBlank() } ?: resp.inviteCode
                     _uiState.update { current ->
                         current.copy(
                             authUsername = account?.username?.takeIf { it.isNotBlank() } ?: current.authUsername,
                             balanceFen = account?.balanceFen ?: current.balanceFen,
                             authTodayCalls = resp.usage?.todayCalls ?: current.authTodayCalls,
-                            authTodayCostFen = resp.usage?.todayCostFen ?: current.authTodayCostFen
+                            authTodayCostFen = resp.usage?.todayCostFen ?: current.authTodayCostFen,
+                            inviteCode = inviteCode.takeIf { it.isNotBlank() } ?: current.inviteCode,
+                            checkinCheckedInToday = checkin?.checkedInToday ?: current.checkinCheckedInToday,
+                            checkinAmountFen = checkin?.amountFen ?: current.checkinAmountFen,
+                            checkinStreak = checkin?.streak ?: current.checkinStreak
                         )
                     }
                     persistCurrentSettings()
                 },
                 onFailure = { e ->
                     val authError = e as? AuthException
-                    if (authError != null && (authError.kind == AuthErrorKind.LOGIN_REQUIRED || authError.kind == AuthErrorKind.INVALID_CREDENTIALS)) {
-                        ApiClient.authToken = ""
-                        _uiState.update { current ->
-                            current.copy(authToken = "", authUsername = "", balanceFen = 0L, authTodayCalls = 0L, authTodayCostFen = 0L)
-                        }
-                        persistCurrentSettings()
+                    if (authError != null && handleSessionInvalidation(authError)) {
+                        // 封禁/失效已在 helper 内清会话并提示
+                    } else if (authError != null && (authError.kind == AuthErrorKind.LOGIN_REQUIRED || authError.kind == AuthErrorKind.INVALID_CREDENTIALS)) {
+                        clearAllSessionState()
                         notifyLoginRequired()
                     }
                 }
@@ -988,6 +1056,8 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
                     persistCurrentSettings()
                 },
                 onFailure = { e ->
+                    val authError = e as? AuthException
+                    if (authError != null && handleSessionInvalidation(authError)) return@fold
                     _uiState.update { current ->
                         current.copy(
                             isAuthLoading = false,
@@ -999,30 +1069,183 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    /** 退出登录：先通知服务端吊销令牌（尽力而为），再清本地会话。 */
     fun logout() {
-        repository.logout()
-        resetAuthPrompt()
-        _uiState.update { current ->
+        viewModelScope.launch {
+            repository.logoutOnServer()
+            resetAuthPrompt()
+            clearAllSessionState()
+        }
+    }
 
-            current.copy(
-                authToken = "",
-                authUsername = "",
-                balanceFen = 0L,
-                authTodayCalls = 0L,
-                authTodayCostFen = 0L,
-                isAuthLoading = false,
-                authMessage = null,
-                isPayDialogOpen = false,
-                payPhase = PayPhase.IDLE,
-                payOrderId = null,
-                payOrderStatus = null,
-                payUrlToOpen = null,
-                payMessage = null
+    /** 今日签到：成功刷新余额并提示奖励；409 已签到视为正常状态并同步连签天数。 */
+    fun checkIn() {
+        if (!_uiState.value.isLoggedIn) {
+            notifyLoginRequired()
+            return
+        }
+        if (_uiState.value.isCheckinLoading) return
+        _uiState.update { it.copy(isCheckinLoading = true, authMessage = null, authSuccessMessage = null) }
+        viewModelScope.launch {
+            repository.checkin().fold(
+                onSuccess = { resp ->
+                    _uiState.update { current ->
+                        current.copy(
+                            isCheckinLoading = false,
+                            balanceFen = resp.balanceFen ?: current.balanceFen,
+                            checkinCheckedInToday = true,
+                            checkinAmountFen = resp.amountFen,
+                            checkinStreak = resp.streak,
+                            authSuccessMessage = BillingLedgerPolicy.checkinSuccessText(resp.amountFen, resp.streak)
+                        )
+                    }
+                    resetAuthPrompt()
+                    persistCurrentSettings()
+                },
+                onFailure = { e ->
+                    val authError = e as? AuthException
+                    when {
+                        authError != null && handleSessionInvalidation(authError) -> Unit
+                        authError?.kind == AuthErrorKind.ALREADY_CHECKED_IN -> {
+                            val streak = authError.streak ?: _uiState.value.checkinStreak
+                            _uiState.update { current ->
+                                current.copy(
+                                    isCheckinLoading = false,
+                                    checkinCheckedInToday = true,
+                                    checkinStreak = streak,
+                                    checkinAmountFen = authError.amountFen ?: current.checkinAmountFen,
+                                    balanceFen = authError.balanceFen ?: current.balanceFen,
+                                    authSuccessMessage = authError.amountFen?.let {
+                                        BillingLedgerPolicy.checkinSuccessText(it, streak)
+                                    } ?: BillingLedgerPolicy.alreadyCheckedInText(streak)
+                                )
+                            }
+                            persistCurrentSettings()
+                            refreshAuthMe()
+                        }
+                        else -> _uiState.update { current ->
+                            current.copy(
+                                isCheckinLoading = false,
+                                authMessage = authError?.message ?: "签到失败，请稍后重试"
+                            )
+                        }
+                    }
+                }
             )
         }
-        payPollJob?.cancel()
-        payPollJob = null
-        persistCurrentSettings()
+    }
+
+    /** 修改密码：成功后旧 token 失效，立即用响应新 token 无缝续期。 */
+    fun changePassword(oldPassword: String, newPassword: String) {
+        if (!_uiState.value.isLoggedIn) {
+            notifyLoginRequired()
+            return
+        }
+        if (oldPassword.isEmpty() || newPassword.isEmpty()) {
+            _uiState.update { it.copy(authMessage = "请填写旧密码和新密码") }
+            return
+        }
+        _uiState.update { it.copy(isAuthLoading = true, authMessage = null, authSuccessMessage = null) }
+        viewModelScope.launch {
+            repository.changePassword(oldPassword, newPassword).fold(
+                onSuccess = { resp ->
+                    val token = resp.token.trim()
+                    if (token.isEmpty()) {
+                        // 服务端已改密但未返回新 token：旧 token 已失效，只能回登录页
+                        clearAllSessionState("密码已修改，请重新登录")
+                        return@fold
+                    }
+                    ApiClient.authToken = token
+                    val account = resp.account
+                    _uiState.update { current ->
+                        val checkin = account?.checkin
+                        current.copy(
+                            isAuthLoading = false,
+                            authToken = token,
+                            authUsername = account?.username?.takeIf { it.isNotBlank() } ?: current.authUsername,
+                            balanceFen = account?.balanceFen ?: current.balanceFen,
+                            inviteCode = account?.inviteCode?.takeIf { it.isNotBlank() } ?: current.inviteCode,
+                            checkinCheckedInToday = checkin?.checkedInToday ?: current.checkinCheckedInToday,
+                            checkinAmountFen = checkin?.amountFen ?: current.checkinAmountFen,
+                            checkinStreak = checkin?.streak ?: current.checkinStreak,
+                            authSuccessMessage = "密码修改成功，已保持登录",
+                            passwordChangeSuccessCount = current.passwordChangeSuccessCount + 1
+                        )
+                    }
+                    resetAuthPrompt()
+                    persistCurrentSettings()
+                    refreshAuthMe()
+                },
+                onFailure = { e ->
+                    val authError = e as? AuthException
+                    if (authError != null && handleSessionInvalidation(authError)) return@fold
+                    _uiState.update { current ->
+                        current.copy(
+                            isAuthLoading = false,
+                            authMessage = authError?.message ?: "修改密码失败，请稍后重试"
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    // --- 账单（余额流水，仅本人） ---
+
+    fun openBilling() {
+        if (!_uiState.value.isLoggedIn) {
+            notifyLoginRequired()
+            return
+        }
+        _uiState.update { it.copy(isLedgerOpen = true) }
+        loadLedgerPage(before = null, replace = true)
+    }
+
+    fun closeBilling() {
+        _uiState.update { it.copy(isLedgerOpen = false) }
+    }
+
+    fun refreshLedger() {
+        if (!_uiState.value.isLoggedIn) return
+        loadLedgerPage(before = null, replace = true)
+    }
+
+    fun loadMoreLedger() {
+        val state = _uiState.value
+        if (!state.ledgerHasMore || state.isLedgerLoading || state.isLedgerLoadingMore) return
+        loadLedgerPage(before = BillingLedgerPolicy.nextBefore(state.ledgerEntries), replace = false)
+    }
+
+    private fun loadLedgerPage(before: String?, replace: Boolean) {
+        if (!_uiState.value.isLoggedIn) return
+        _uiState.update { it.copy(isLedgerLoading = replace, isLedgerLoadingMore = !replace, ledgerError = null) }
+        viewModelScope.launch {
+            repository.ledger(before = before).fold(
+                onSuccess = { resp ->
+                    _uiState.update { current ->
+                        val base = if (replace) emptyList() else current.ledgerEntries
+                        current.copy(
+                            ledgerEntries = BillingLedgerPolicy.mergePage(base, resp.entries),
+                            ledgerHasMore = resp.hasMore,
+                            isLedgerLoading = false,
+                            isLedgerLoadingMore = false,
+                            ledgerError = null
+                        )
+                    }
+                },
+                onFailure = { e ->
+                    val authError = e as? AuthException
+                    if (authError != null && handleSessionInvalidation(authError)) return@fold
+                    _uiState.update { current ->
+                        current.copy(
+                            isLedgerLoading = false,
+                            isLedgerLoadingMore = false,
+                            ledgerError = authError?.message ?: "账单加载失败，请稍后重试"
+                        )
+                    }
+                }
+            )
+        }
     }
 
     // --- 充值（支付渠道与订单轮询） ---

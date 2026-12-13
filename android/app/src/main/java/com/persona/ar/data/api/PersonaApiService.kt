@@ -14,8 +14,13 @@ import com.persona.ar.data.model.PersonaModelManifest
 import com.persona.ar.data.model.PersonaStatus
 import com.persona.ar.data.model.CreatePayOrderRequest
 import com.persona.ar.data.model.CreatePayOrderResponse
+import com.persona.ar.data.model.ChangePasswordRequest
+import com.persona.ar.data.model.CheckinResponse
+import com.persona.ar.data.model.LedgerResponse
+import com.persona.ar.data.model.LogoutResponse
 import com.persona.ar.data.model.PayOrderResponse
 import com.persona.ar.data.model.PayProvidersResponse
+import com.persona.ar.data.model.RegisterRequest
 import com.persona.ar.data.model.RedeemRequest
 import com.persona.ar.data.model.RedeemResponse
 import com.persona.ar.data.model.ServerHealthResponse
@@ -39,7 +44,7 @@ interface PersonaApiService {
 
     @POST("api/v1/auth/register")
     suspend fun register(
-        @Body request: AuthCredentialsRequest
+        @Body request: RegisterRequest
     ): Response<AuthTokenResponse>
 
     @POST("api/v1/auth/login")
@@ -49,6 +54,28 @@ interface PersonaApiService {
 
     @GET("api/v1/auth/me")
     suspend fun authMe(): Response<AuthMeResponse>
+
+    /** 修改密码：成功返回新 token，旧 token 同时失效，客户端须用返回 token 续期。 */
+    @POST("api/v1/auth/password")
+    suspend fun changePassword(
+        @Body request: ChangePasswordRequest
+    ): Response<AuthTokenResponse>
+
+    /** 退出登录：通知服务端吊销令牌，客户端随后清本地 token。 */
+    @POST("api/v1/auth/logout")
+    suspend fun logout(): Response<LogoutResponse>
+
+    /** 每日签到：成功返回奖励与新余额；今日已签返回 409 already_checked_in。 */
+    @POST("api/v1/auth/checkin")
+    suspend fun checkin(): Response<CheckinResponse>
+
+    /** 本人账单流水：倒序、before 游标翻页、type=all 表示全部类型。 */
+    @GET("api/v1/billing/ledger")
+    suspend fun ledger(
+        @Query("limit") limit: Int = 50,
+        @Query("before") before: String? = null,
+        @Query("type") type: String = "all"
+    ): Response<LedgerResponse>
 
     @POST("api/v1/auth/redeem")
     suspend fun redeem(

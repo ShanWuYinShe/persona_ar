@@ -8,7 +8,11 @@ data class AuthAccount(
     val id: String = "",
     val username: String = "",
     @SerializedName("balance_fen") val balanceFen: Long = 0L,
-    @SerializedName("created_at") val createdAt: String? = null
+    @SerializedName("created_at") val createdAt: String? = null,
+    /** 本人邀请码（GET /auth/me 的 account.invite_code）；旧服务端不返回时为空。 */
+    @SerializedName("invite_code") val inviteCode: String = "",
+    /** 签到状态若随 account 返回（兼容口径）；正式口径在 me 响应顶层 checkin。 */
+    val checkin: CheckinInfo? = null
 )
 
 data class AuthCredentialsRequest(
@@ -16,10 +20,28 @@ data class AuthCredentialsRequest(
     val password: String
 )
 
+/** 注册请求：invite_code 可选，空/null 时 Gson 省略该字段，不影响旧服务端。 */
+data class RegisterRequest(
+    val username: String,
+    val password: String,
+    @SerializedName("invite_code") val inviteCode: String? = null
+)
+
+/** 修改密码请求。 */
+data class ChangePasswordRequest(
+    @SerializedName("old_password") val oldPassword: String,
+    @SerializedName("new_password") val newPassword: String
+)
+
 /** 注册 / 登录成功响应：{token, account}。 */
 data class AuthTokenResponse(
     val token: String = "",
     val account: AuthAccount? = null
+)
+
+/** 退出登录响应：{status:"ok"}。 */
+data class LogoutResponse(
+    val status: String = ""
 )
 
 data class AuthUsage(
@@ -30,7 +52,11 @@ data class AuthUsage(
 /** GET /api/v1/auth/me 响应：{account, usage}。 */
 data class AuthMeResponse(
     val account: AuthAccount? = null,
-    val usage: AuthUsage? = null
+    val usage: AuthUsage? = null,
+    /** 邀请码顶层口径（与 account.invite_code 二选一，客户端取先到的非空值）。 */
+    @SerializedName("invite_code") val inviteCode: String = "",
+    /** 今日签到状态：{checked_in_today, amount_fen, streak}。 */
+    val checkin: CheckinInfo? = null
 )
 
 data class RedeemRequest(val code: String)
@@ -52,10 +78,15 @@ fun formatBalanceFen(balanceFen: Long): String {
 
 enum class AuthErrorKind {
     LOGIN_REQUIRED,
+    TOKEN_REVOKED,
+    ACCOUNT_BANNED,
     INSUFFICIENT_BALANCE,
     USERNAME_TAKEN,
     INVALID_CODE,
+    INVALID_INVITE_CODE,
     INVALID_CREDENTIALS,
+    WRONG_OLD_PASSWORD,
+    ALREADY_CHECKED_IN,
     NETWORK,
     SERVER
 }
@@ -64,16 +95,25 @@ class AuthException(
     val kind: AuthErrorKind,
     message: String,
     val httpCode: Int = 0,
-    val balanceFen: Long? = null
+    val balanceFen: Long? = null,
+    /** 签到冲突（409 already_checked_in）携带的连签天数。 */
+    val streak: Int? = null,
+    /** 签到金额（分），服务端在 200/409 响应中携带时才有。 */
+    val amountFen: Long? = null
 ) : Exception(message)
 
 /** 把服务端 HTTP 状态 + 错误体统一映射为 [AuthException]（纯函数，可 JVM 单测）。
  * 优先看错误体里的 code 字段（login_required / insufficient_balance 等），
  * 缺失时回退到 HTTP 状态码。 */
 object AuthErrorMapper {
+    const val ACCOUNT_BANNED_MESSAGE: String = "账号已被封禁，请联系管理员"
+    const val TOKEN_REVOKED_MESSAGE: String = "登录已失效，请重新登录"
+
     fun map(httpCode: Int, rawBody: String?): AuthException {
         var code: String? = null
         var balanceFen: Long? = null
+        var streak: Int? = null
+        var amountFen: Long? = null
         var serverMessage: String? = null
         if (!rawBody.isNullOrBlank()) {
             runCatching {
@@ -81,6 +121,9 @@ object AuthErrorMapper {
                 if (obj != null) {
                     code = obj.get("code")?.takeIf { it.isJsonPrimitive }?.asString
                     balanceFen = runCatching { obj.get("balance_fen")?.asLong }.getOrNull()
+                    streak = runCatching { obj.get("streak")?.asInt }.getOrNull()
+                        ?: runCatching { obj.get("checkin_streak")?.asInt }.getOrNull()
+                    amountFen = runCatching { obj.get("amount_fen")?.asLong }.getOrNull()
                     serverMessage = listOf("message", "detail", "error")
                         .firstNotNullOfOrNull { key ->
                             obj.get(key)?.takeIf { it.isJsonPrimitive }?.asString?.takeIf { it.isNotBlank() }
@@ -89,6 +132,11 @@ object AuthErrorMapper {
             }
         }
         val kind = when (code?.trim()?.lowercase()) {
+            "account_banned" -> AuthErrorKind.ACCOUNT_BANNED
+            "token_revoked", "token_invalidated" -> AuthErrorKind.TOKEN_REVOKED
+            "already_checked_in" -> AuthErrorKind.ALREADY_CHECKED_IN
+            "invalid_invite_code", "invite_code_invalid", "invite_invalid" -> AuthErrorKind.INVALID_INVITE_CODE
+            "wrong_password", "invalid_old_password", "old_password_incorrect", "incorrect_old_password" -> AuthErrorKind.WRONG_OLD_PASSWORD
             "login_required", "unauthorized", "invalid_token" -> AuthErrorKind.LOGIN_REQUIRED
             "insufficient_balance" -> AuthErrorKind.INSUFFICIENT_BALANCE
             "username_taken", "user_exists", "conflict" -> AuthErrorKind.USERNAME_TAKEN
@@ -102,8 +150,13 @@ object AuthErrorMapper {
                 else -> AuthErrorKind.SERVER
             }
         }
-        val message = serverMessage?.takeIf { it.isNotBlank() } ?: defaultMessage(kind, httpCode)
-        return AuthException(kind, message, httpCode, balanceFen)
+        // 封禁/令牌失效走固定提示，避免服务端原始文案不确定或缺失。
+        val message = when (kind) {
+            AuthErrorKind.ACCOUNT_BANNED -> ACCOUNT_BANNED_MESSAGE
+            AuthErrorKind.TOKEN_REVOKED -> TOKEN_REVOKED_MESSAGE
+            else -> serverMessage?.takeIf { it.isNotBlank() } ?: defaultMessage(kind, httpCode)
+        }
+        return AuthException(kind, message, httpCode, balanceFen, streak, amountFen)
     }
 
     fun networkFailure(error: Throwable): AuthException =
@@ -111,10 +164,15 @@ object AuthErrorMapper {
 
     fun defaultMessage(kind: AuthErrorKind, httpCode: Int): String = when (kind) {
         AuthErrorKind.LOGIN_REQUIRED -> "请先登录后使用服务端大模型"
+        AuthErrorKind.TOKEN_REVOKED -> TOKEN_REVOKED_MESSAGE
+        AuthErrorKind.ACCOUNT_BANNED -> ACCOUNT_BANNED_MESSAGE
         AuthErrorKind.INSUFFICIENT_BALANCE -> "服务端大模型余额不足，请充值或在设置中配置本机大模型"
         AuthErrorKind.USERNAME_TAKEN -> "该用户名已被注册，请换个名字试试"
         AuthErrorKind.INVALID_CODE -> "兑换码无效或已被使用"
+        AuthErrorKind.INVALID_INVITE_CODE -> "邀请码无效，请检查后重试"
         AuthErrorKind.INVALID_CREDENTIALS -> "用户名或密码不正确"
+        AuthErrorKind.WRONG_OLD_PASSWORD -> "旧密码不正确"
+        AuthErrorKind.ALREADY_CHECKED_IN -> "今日已签到"
         AuthErrorKind.NETWORK -> "网络异常，请检查连接后重试"
         AuthErrorKind.SERVER -> if (httpCode > 0) "服务暂时不可用（HTTP ${httpCode}）" else "服务暂时不可用，请稍后重试"
     }
