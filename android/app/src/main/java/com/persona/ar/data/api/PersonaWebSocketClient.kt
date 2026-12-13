@@ -43,7 +43,9 @@ class PersonaWebSocketClient {
         userId: String = "user_default",
         personaId: String? = null,
         voice: String? = null,
-        gender: String? = null
+        gender: String? = null,
+        personaName: String? = null,
+        personaDesc: String? = null
     ) {
         if (isConnected || isConnecting) return
         val normalized = PersonaSettingsCodec.normalizeServerUrl(baseUrl)
@@ -60,8 +62,16 @@ class PersonaWebSocketClient {
             val encodedGender = runCatching { URLEncoder.encode(it, "UTF-8") }.getOrDefault(it)
             "&gender=$encodedGender"
         } ?: ""
+        val nameQuery = personaName?.takeIf { it.isNotBlank() }?.let {
+            val encodedName = runCatching { URLEncoder.encode(it, "UTF-8") }.getOrDefault(it)
+            "&persona_name=$encodedName"
+        } ?: ""
+        val descQuery = personaDesc?.takeIf { it.isNotBlank() }?.let {
+            val encodedDesc = runCatching { URLEncoder.encode(it, "UTF-8") }.getOrDefault(it)
+            "&persona_desc=$encodedDesc"
+        } ?: ""
         val wsUrl = normalized.replace("http://", "ws://").replace("https://", "wss://")
-            .removeSuffix("/") + "/api/v1/ws/continuous?user_id=$encodedUser$personaQuery$voiceQuery$genderQuery"
+            .removeSuffix("/") + "/api/v1/ws/continuous?user_id=$encodedUser$personaQuery$voiceQuery$genderQuery$nameQuery$descQuery"
 
         isConnecting = true
         val request = Request.Builder().url(wsUrl).build()
