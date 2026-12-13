@@ -12,6 +12,7 @@ type Manager struct {
 	currentClient Client
 	currentConfig ProviderConfig
 	mu            sync.RWMutex
+	quota         *dailyCallQuota
 }
 
 var DefaultManager *Manager
@@ -30,6 +31,7 @@ func NewManager() *Manager {
 
 	m := &Manager{
 		currentConfig: cfg,
+		quota:         newDailyCallQuota(),
 	}
 	m.currentClient = m.createClient(cfg)
 	return m
@@ -82,4 +84,23 @@ func (m *Manager) IsHeuristicMode() bool {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return m.currentClient == nil
+}
+
+// TryAcquireCall 在发起一次外部 LLM 调用前消耗该用户当日名额。
+// 返回 false 表示当日配额已耗尽，调用方应直接走启发式引擎；
+// 未初始化配额（手工构造的 Manager）或未配置上限时放行。
+func (m *Manager) TryAcquireCall(userID string) bool {
+	if m == nil || m.quota == nil {
+		return true
+	}
+	userLimit, globalLimit := 300, 1000
+	if config.Settings != nil {
+		if config.Settings.LLMDailyCallsPerUser > 0 {
+			userLimit = config.Settings.LLMDailyCallsPerUser
+		}
+		if config.Settings.LLMDailyCallsGlobal > 0 {
+			globalLimit = config.Settings.LLMDailyCallsGlobal
+		}
+	}
+	return m.quota.tryAcquire(userID, userLimit, globalLimit)
 }

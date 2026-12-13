@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+
+	"github.com/ShanWuYinShe/persona_ar/server/internal/config"
 )
 
 func newLimitedTestRouter() *gin.Engine {
@@ -40,9 +42,18 @@ func TestLimitRequestBodyAllowsNormalJSON(t *testing.T) {
 	}
 }
 
+// withMaxRequestBytes 临时设置请求体上限并在测试结束还原。
+func withMaxRequestBytes(t *testing.T, n int) {
+	t.Helper()
+	old := config.Settings.MaxRequestBytes
+	config.Settings.MaxRequestBytes = n
+	t.Cleanup(func() { config.Settings.MaxRequestBytes = old })
+}
+
 func TestLimitRequestBodyRejectsOversizedJSON(t *testing.T) {
+	withMaxRequestBytes(t, 1024)
 	r := newLimitedTestRouter()
-	body := bytes.Repeat([]byte("a"), int(maxJSONBodyBytes)+1)
+	body := bytes.Repeat([]byte("a"), 2048)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/echo", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
@@ -53,6 +64,8 @@ func TestLimitRequestBodyRejectsOversizedJSON(t *testing.T) {
 }
 
 func TestLimitRequestBodyAllowsAudioUpload(t *testing.T) {
+	// 普通上限压到 1KiB 后，2 MiB 音频仍应放行：证明 ASR 路径走更大的音频上限。
+	withMaxRequestBytes(t, 1024)
 	r := newLimitedTestRouter()
 	// 2 MiB：超过 JSON 上限但低于音频上限
 	body := bytes.Repeat([]byte("a"), 2<<20)

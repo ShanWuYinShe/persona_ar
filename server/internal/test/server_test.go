@@ -17,6 +17,7 @@ import (
 
 	"github.com/ShanWuYinShe/persona_ar/server/internal/api"
 	"github.com/ShanWuYinShe/persona_ar/server/internal/asr"
+	"github.com/ShanWuYinShe/persona_ar/server/internal/config"
 	"github.com/ShanWuYinShe/persona_ar/server/internal/llm"
 	"github.com/ShanWuYinShe/persona_ar/server/internal/model"
 	"github.com/ShanWuYinShe/persona_ar/server/internal/persona"
@@ -421,6 +422,10 @@ func TestCircadianAndMultiVoiceIsolation(t *testing.T) {
 func TestLLMProviderAndGracefulFallback(t *testing.T) {
 	// 全局配置是进程级的，测试结束必须还原成 mock，否则后续用例会真的去连外部大模型。
 	defer llm.DefaultManager.Configure(llm.ProviderConfig{Provider: "mock"})
+	// 默认锁定客户端改配置：本用例模拟本地开发显式打开开关的场景，并验证关锁后恢复。
+	oldAllow := config.Settings.AllowClientLLMConfig
+	config.Settings.AllowClientLLMConfig = true
+	defer func() { config.Settings.AllowClientLLMConfig = oldAllow }()
 	router := setupTestRouter()
 
 	// 1. 测试设置大模型 API 配置
@@ -453,9 +458,15 @@ func TestLLMProviderAndGracefulFallback(t *testing.T) {
 	if getResp["model"] != "deepseek-chat" {
 		t.Errorf("expected model deepseek-chat, got %v", getResp["model"])
 	}
-	apiKeyStr, _ := getResp["api_key"].(string)
-	if strings.Contains(apiKeyStr, "123456") && !strings.Contains(apiKeyStr, "....") {
-		t.Errorf("expected masked api key, got %v", apiKeyStr)
+	// 新契约：GET 只回 mode/provider/model，不回 base_url/api_key（哪怕脱敏）。
+	if _, ok := getResp["api_key"]; ok {
+		t.Errorf("GET /llm/config 不应返回 api_key 字段，实际 %v", getResp["api_key"])
+	}
+	if _, ok := getResp["base_url"]; ok {
+		t.Errorf("GET /llm/config 不应返回 base_url 字段，实际 %v", getResp["base_url"])
+	}
+	if getResp["mode"] != "external" {
+		t.Errorf("expected mode external after openai config, got %v", getResp["mode"])
 	}
 
 	// 3. 测试大模型网络异常时自动无缝降级为启发式治愈回复
@@ -550,6 +561,10 @@ func TestChatStreamAndCyberKPersona(t *testing.T) {
 func TestASRProviderAndRoutes(t *testing.T) {
 	// ASR 配置同样是进程级全局状态：还原 mock，避免后续 WebSocket/语音用例继承外部 ASR 端点。
 	defer asr.DefaultManager.UpdateConfig(asr.Config{Provider: "mock"})
+	// 与 LLM 配置同一开关：默认锁定，本用例在本地开发模式下显式打开。
+	oldAllowASR := config.Settings.AllowClientLLMConfig
+	config.Settings.AllowClientLLMConfig = true
+	defer func() { config.Settings.AllowClientLLMConfig = oldAllowASR }()
 	router := setupTestRouter()
 
 	// 1. 设置 ASR 模拟与外部配置
@@ -582,9 +597,15 @@ func TestASRProviderAndRoutes(t *testing.T) {
 	if getResp["model"] != "whisper-1" {
 		t.Errorf("expected model whisper-1, got %v", getResp["model"])
 	}
-	apiKeyStr, _ := getResp["api_key"].(string)
-	if strings.Contains(apiKeyStr, "987654") && !strings.Contains(apiKeyStr, "....") {
-		t.Errorf("expected masked api key, got %v", apiKeyStr)
+	// 新契约：GET 只回 provider/model/language，不回 base_url/api_key。
+	if _, ok := getResp["api_key"]; ok {
+		t.Errorf("GET /asr/config 不应返回 api_key 字段，实际 %v", getResp["api_key"])
+	}
+	if _, ok := getResp["base_url"]; ok {
+		t.Errorf("GET /asr/config 不应返回 base_url 字段，实际 %v", getResp["base_url"])
+	}
+	if getResp["provider"] != "whisper" || getResp["language"] != "zh" {
+		t.Errorf("expected provider whisper + language zh, got %v/%v", getResp["provider"], getResp["language"])
 	}
 
 	// 3. 测试通过 JSON base64 识别音频（自动触发启发式高可用降级）
