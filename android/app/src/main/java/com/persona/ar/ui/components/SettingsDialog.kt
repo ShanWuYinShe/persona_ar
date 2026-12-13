@@ -11,6 +11,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.Close
@@ -40,6 +41,7 @@ import com.persona.ar.character.skeleton.SkeletonStance
 import com.persona.ar.data.model.ActionType
 import com.persona.ar.data.model.BubbleDisplayMode
 import com.persona.ar.data.model.VoiceMode
+import com.persona.ar.data.model.formatBalanceFen
 
 /**
  * 卡通二游风格的系统与交互设置公告板
@@ -92,6 +94,17 @@ fun SettingsDialog(
         asrModel: String,
         asrLanguage: String
     ) -> Unit)? = null,
+    currentAuthUsername: String = "",
+    currentBalanceFen: Long = 0L,
+    authTodayCalls: Long = 0L,
+    authTodayCostFen: Long = 0L,
+    isLoggedIn: Boolean = false,
+    isAuthLoading: Boolean = false,
+    authMessage: String? = null,
+    onLogin: (username: String, password: String) -> Unit = { _, _ -> },
+    onRegister: (username: String, password: String) -> Unit = { _, _ -> },
+    onRedeem: (code: String) -> Unit = {},
+    onLogout: () -> Unit = {},
     /** 点击后立即触发 3D 手办动作照出（无需等待对话） */
     onPreviewAction: (ActionType) -> Unit = {},
     /** 直接切换到站立姿态 */
@@ -115,6 +128,10 @@ fun SettingsDialog(
     var asrLanguage by remember { mutableStateOf(currentAsrLanguage) }
     var showAsrApiKey by remember { mutableStateOf(false) }
     var showModelCredits by remember { mutableStateOf(false) }
+    var authUsernameInput by remember { mutableStateOf(currentAuthUsername) }
+    var authPassword by remember { mutableStateOf("") }
+    var showAuthPassword by remember { mutableStateOf(false) }
+    var redeemCodeInput by remember { mutableStateOf("") }
 
     val borderColor = Color(0xFF281C38)
     val surfaceCream = Color(0xFFFFFDF9)
@@ -483,6 +500,132 @@ fun SettingsDialog(
                                 false -> Color(0xFFC62828)
                                 null -> Color(0xFF6B587B)
                             }
+                        )
+                    }
+                }
+
+                // 4.5 账号与余额（服务端计费闸门：登录且有余额才能用服务端大模型）
+                SectionContainer(
+                    icon = Icons.Filled.AccountCircle,
+                    title = "账号与余额",
+                    sectionBg = sectionBg,
+                    borderColor = borderColor
+                ) {
+                    if (!isLoggedIn) {
+                        Text(
+                            text = "登录或注册服务端账号后可使用服务端大模型；余额不足时可用兑换码充值。在下方配置本机大模型则无需登录。",
+                            fontSize = 10.sp,
+                            color = Color(0xFF6B587B),
+                            lineHeight = 14.sp
+                        )
+                        OutlinedTextField(
+                            value = authUsernameInput,
+                            onValueChange = { authUsernameInput = it },
+                            label = { Text("用户名", fontSize = 10.sp) },
+                            singleLine = true,
+                            textStyle = LocalTextStyle.current.copy(fontSize = 11.sp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = Color.White,
+                                unfocusedContainerColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = authPassword,
+                            onValueChange = { authPassword = it },
+                            label = { Text("密码", fontSize = 10.sp) },
+                            singleLine = true,
+                            visualTransformation = if (showAuthPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                            trailingIcon = {
+                                IconButton(onClick = { showAuthPassword = !showAuthPassword }) {
+                                    Icon(
+                                        imageVector = if (showAuthPassword) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                        contentDescription = if (showAuthPassword) "隐藏密码" else "显示密码",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            },
+                            textStyle = LocalTextStyle.current.copy(fontSize = 11.sp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = Color.White,
+                                unfocusedContainerColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            GameMiniChip(
+                                title = if (isAuthLoading) "登录中..." else "登录",
+                                isSelected = false,
+                                activeColor = Color(0xFF00B0FF),
+                                onClick = { if (!isAuthLoading) onLogin(authUsernameInput, authPassword) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            GameMiniChip(
+                                title = if (isAuthLoading) "注册中..." else "注册",
+                                isSelected = false,
+                                activeColor = Color(0xFFFF5277),
+                                onClick = { if (!isAuthLoading) onRegister(authUsernameInput, authPassword) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = "已登录：" + currentAuthUsername,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = borderColor
+                        )
+                        Text(
+                            text = "余额：" + formatBalanceFen(currentBalanceFen) + "（今日调用 " + authTodayCalls + " 次 · 消耗 " + formatBalanceFen(authTodayCostFen) + "）",
+                            fontSize = 11.sp,
+                            color = Color(0xFF6B587B),
+                            lineHeight = 14.sp
+                        )
+                        OutlinedTextField(
+                            value = redeemCodeInput,
+                            onValueChange = { redeemCodeInput = it },
+                            label = { Text("兑换码", fontSize = 10.sp) },
+                            singleLine = true,
+                            textStyle = LocalTextStyle.current.copy(fontSize = 11.sp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = Color.White,
+                                unfocusedContainerColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            GameMiniChip(
+                                title = if (isAuthLoading) "兑换中..." else "兑换充值",
+                                isSelected = false,
+                                activeColor = Color(0xFF00C853),
+                                onClick = { if (!isAuthLoading) onRedeem(redeemCodeInput) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            GameMiniChip(
+                                title = "退出登录",
+                                isSelected = false,
+                                activeColor = Color(0xFFFF5277),
+                                onClick = onLogout,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                    authMessage?.let { msg ->
+                        Text(
+                            text = msg,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFC62828),
+                            lineHeight = 14.sp
                         )
                     }
                 }

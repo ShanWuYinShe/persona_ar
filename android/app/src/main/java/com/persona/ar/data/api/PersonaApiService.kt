@@ -1,5 +1,8 @@
 package com.persona.ar.data.api
 
+import com.persona.ar.data.model.AuthCredentialsRequest
+import com.persona.ar.data.model.AuthMeResponse
+import com.persona.ar.data.model.AuthTokenResponse
 import com.persona.ar.data.model.AsrConfigRequest
 import com.persona.ar.data.model.AsrResponse
 import com.persona.ar.data.model.ChatRequest
@@ -9,6 +12,8 @@ import com.persona.ar.data.model.EmotionType
 import com.persona.ar.data.model.MemoryItem
 import com.persona.ar.data.model.PersonaModelManifest
 import com.persona.ar.data.model.PersonaStatus
+import com.persona.ar.data.model.RedeemRequest
+import com.persona.ar.data.model.RedeemResponse
 import com.persona.ar.data.model.ServerHealthResponse
 import com.persona.ar.data.model.ServiceTestResponse
 import com.persona.ar.data.model.TouchRequest
@@ -27,6 +32,25 @@ import retrofit2.http.Path
 import retrofit2.http.Query
 
 interface PersonaApiService {
+
+    @POST("api/v1/auth/register")
+    suspend fun register(
+        @Body request: AuthCredentialsRequest
+    ): Response<AuthTokenResponse>
+
+    @POST("api/v1/auth/login")
+    suspend fun login(
+        @Body request: AuthCredentialsRequest
+    ): Response<AuthTokenResponse>
+
+    @GET("api/v1/auth/me")
+    suspend fun authMe(): Response<AuthMeResponse>
+
+    @POST("api/v1/auth/redeem")
+    suspend fun redeem(
+        @Body request: RedeemRequest
+    ): Response<RedeemResponse>
+
 
     @POST("api/v1/chat/interact")
     suspend fun chatInteract(

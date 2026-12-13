@@ -2,6 +2,14 @@ package com.persona.ar.data.repository
 
 import android.util.Log
 import com.persona.ar.data.api.ApiClient
+import com.persona.ar.data.api.AuthSupport
+import com.persona.ar.data.model.AuthCredentialsRequest
+import com.persona.ar.data.model.AuthErrorMapper
+import com.persona.ar.data.model.AuthException
+import com.persona.ar.data.model.AuthMeResponse
+import com.persona.ar.data.model.AuthTokenResponse
+import com.persona.ar.data.model.RedeemRequest
+import com.persona.ar.data.model.RedeemResponse
 import com.persona.ar.data.model.ActionType
 import com.persona.ar.data.model.ChatRequest
 import com.persona.ar.data.model.ChatResponse
@@ -33,8 +41,53 @@ data class ServerProbeReport(
 
 class PersonaRepository {
 
+    var onBalanceFenUpdated: ((Long) -> Unit)? = null
+
     private val _isServerReachable = MutableStateFlow(false)
     val isServerReachable: StateFlow<Boolean> = _isServerReachable.asStateFlow()
+
+    suspend fun register(username: String, password: String): Result<AuthTokenResponse> =
+        authCall { ApiClient.service.register(AuthCredentialsRequest(username.trim(), password)) }
+
+    suspend fun login(username: String, password: String): Result<AuthTokenResponse> =
+        authCall { ApiClient.service.login(AuthCredentialsRequest(username.trim(), password)) }
+
+    suspend fun me(): Result<AuthMeResponse> = authCall { ApiClient.service.authMe() }
+
+    suspend fun redeem(code: String): Result<RedeemResponse> =
+        authCall { ApiClient.service.redeem(RedeemRequest(code.trim())) }
+
+    fun logout() {
+        ApiClient.authToken = ""
+    }
+
+    private suspend fun <T> authCall(call: suspend () -> retrofit2.Response<T>): Result<T> =
+        withContext(Dispatchers.IO) {
+            try {
+                val response = call()
+                if (response.isSuccessful && response.body() != null) {
+                    _isServerReachable.value = true
+                    Result.success(response.body()!!)
+                } else {
+                    _isServerReachable.value = false
+                    Result.failure(AuthErrorMapper.map(response.code(), response.errorBody()?.string()))
+                }
+            } catch (e: Exception) {
+                _isServerReachable.value = false
+                Result.failure(AuthErrorMapper.networkFailure(e))
+            }
+        }
+
+    private fun captureBalanceFen(response: retrofit2.Response<ChatResponse>) {
+        val fromHeader = AuthSupport.parseBalanceFenHeader(response.headers().get("X-Balance-Fen"))
+        val fen = fromHeader ?: response.body()?.balanceFen
+        if (fen != null) onBalanceFenUpdated?.invoke(fen)
+    }
+
+    private fun authFailureFor(response: retrofit2.Response<*>): AuthException? {
+        if (response.code() != 401 && response.code() != 402) return null
+        return AuthErrorMapper.map(response.code(), response.errorBody()?.string())
+    }
 
     suspend fun probeServerAndEngines(
         targetUrl: String
@@ -215,11 +268,16 @@ class PersonaRepository {
                 )
                 if (response.isSuccessful && response.body() != null) {
                     _isServerReachable.value = true
+                    captureBalanceFen(response)
                     Result.success(response.body()!!)
                 } else {
                     _isServerReachable.value = false
-                    // 网络请求未成功时，触发端侧拟人兜底，避免用户交互中断
-                    Result.success(createFallbackChat(message, personaId))
+                    val authError = authFailureFor(response)
+                    if (authError != null) {
+                        Result.failure(authError)
+                    } else {
+                        Result.success(createFallbackChat(message, personaId))
+                    }
                 }
             } catch (e: Exception) {
                 _isServerReachable.value = false
@@ -254,10 +312,13 @@ class PersonaRepository {
             )
             if (response.isSuccessful && response.body() != null) {
                 _isServerReachable.value = true
+                captureBalanceFen(response)
                 Result.success(response.body()!!)
             } else {
                 _isServerReachable.value = false
-                Result.success(createFallbackChat(textPrompt ?: "（对讲语音交流）", personaId))
+                val authError = authFailureFor(response)
+                if (authError != null) Result.failure(authError)
+                else Result.success(createFallbackChat(textPrompt ?: "（对讲语音交流）", personaId))
             }
         } catch (e: Exception) {
             _isServerReachable.value = false
@@ -291,10 +352,13 @@ class PersonaRepository {
             )
             if (response.isSuccessful && response.body() != null) {
                 _isServerReachable.value = true
+                captureBalanceFen(response)
                 Result.success(response.body()!!)
             } else {
                 _isServerReachable.value = false
-                Result.success(createFallbackChat(prompt.ifBlank { "哇！${partnerName}已经透过现实镜头看到你分享的景物啦~" }, personaId))
+                val authError = authFailureFor(response)
+                if (authError != null) Result.failure(authError)
+                else Result.success(createFallbackChat(prompt.ifBlank { "哇！${partnerName}已经透过现实镜头看到你分享的景物啦~" }, personaId))
             }
         } catch (e: Exception) {
             _isServerReachable.value = false
@@ -453,7 +517,9 @@ class PersonaRepository {
                 Result.success(response.body()!!.text)
             } else {
                 _isServerReachable.value = false
-                Result.failure(IllegalStateException("语音识别失败 (HTTP ${response.code()})"))
+                val authError = authFailureFor(response)
+                if (authError != null) Result.failure(authError)
+                else Result.failure(IllegalStateException("语音识别失败 (HTTP ${response.code()})"))
             }
         } catch (e: Exception) {
             _isServerReachable.value = false

@@ -38,7 +38,10 @@ data class PersonaSettingsSnapshot(
     @SerializedName("installed_model_ids") val installedModelIds: List<String> = listOf("hoshino", "luna"),
     @SerializedName("bond_level") val bondLevel: Int = 1,
     @SerializedName("bond_exp") val bondExp: Int = 45,
-    @SerializedName("bond_exp_next") val bondExpNext: Int = 100
+    @SerializedName("bond_exp_next") val bondExpNext: Int = 100,
+    @SerializedName("auth_token") val authToken: String = "",
+    @SerializedName("auth_username") val authUsername: String = "",
+    @SerializedName("balance_fen") val balanceFen: Long = 0L
 ) {
     fun resolvedVoiceMode(): VoiceMode =
         runCatching { VoiceMode.valueOf(voiceMode) }.getOrDefault(VoiceMode.CONTINUOUS_NATURAL)
@@ -102,7 +105,10 @@ object PersonaSettingsCodec {
             installedModelIds = installed,
             bondLevel = safeLevel,
             bondExp = safeExp,
-            bondExpNext = safeNext
+            bondExpNext = safeNext,
+            authToken = snapshot.authToken.trim(),
+            authUsername = snapshot.authUsername.trim(),
+            balanceFen = snapshot.balanceFen.coerceAtLeast(0L)
         )
     }
 }

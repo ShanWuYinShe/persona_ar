@@ -62,6 +62,7 @@ object SpaceApi {
     private val gson = Gson()
 
     private val okHttpClient = OkHttpClient.Builder()
+        .addInterceptor(ApiClient.authInterceptor)
         .addInterceptor(HttpLoggingInterceptor().apply { level = HttpLoggingInterceptor.Level.BASIC })
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)

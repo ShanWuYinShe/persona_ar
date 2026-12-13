@@ -49,9 +49,12 @@ import com.persona.ar.data.space.SpaceSnapshot
 import com.persona.ar.data.space.SpaceStance
 import com.persona.ar.data.space.SpaceTransform
 import com.persona.ar.data.model.ActionType
+import com.persona.ar.data.model.AuthErrorKind
+import com.persona.ar.data.model.AuthException
 import com.persona.ar.data.model.BubbleDisplayMode
 import com.persona.ar.data.model.ChatMessage
 import com.persona.ar.data.model.EmotionType
+import com.persona.ar.data.model.formatBalanceFen
 import com.persona.ar.data.model.MessageSender
 import com.persona.ar.data.model.PersonaModelManifest
 import com.persona.ar.data.model.TouchPart
@@ -116,6 +119,9 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
     private var voiceTurnEpoch = 0L
     private var pendingWsTurnEpoch = 0L
     private var rawStreamingText = ""
+    private var lastAuthPromptKind: AuthErrorKind? = null
+    private val loginPromptText = "请先登录后使用服务端大模型，可在设置 · 账号与余额中登录或注册"
+    private val balancePromptText = "服务端大模型余额不足，请充值或在设置中配置本机大模型"
 
     private fun activePersonaId(): String =
         _uiState.value.activeModel?.id ?: modelManager.activeModel.value.id
@@ -141,6 +147,10 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
 
     init {
         restorePersistedSettings()
+        repository.onBalanceFenUpdated = { fen ->
+            _uiState.update { it.copy(balanceFen = fen) }
+            persistCurrentSettings()
+        }
         setupAudioPlayer()
         setupVoiceRecorder()
         setupWebSocket()
@@ -151,11 +161,13 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
         observeServerReachability()
         loadInitialStatus()
         loadMemories()
+        refreshAuthMe()
     }
 
     private fun restorePersistedSettings() {
         val snapshot = preferences.load()
         ApiClient.baseUrl = snapshot.serverBaseUrl
+        ApiClient.authToken = snapshot.authToken
         modelManager.restorePersistedState(snapshot.activeModelId, snapshot.installedModelIds)
         val restoredActive = modelManager.activeModel.value
         _uiState.update {
@@ -187,7 +199,10 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
                 bondLevel = snapshot.bondLevel,
                 bondExp = snapshot.bondExp,
                 bondExpNext = snapshot.bondExpNext,
-                bondLevelTitle = getBondTitleForLevel(snapshot.bondLevel)
+                bondLevelTitle = getBondTitleForLevel(snapshot.bondLevel),
+                authToken = snapshot.authToken,
+                authUsername = snapshot.authUsername,
+                balanceFen = snapshot.balanceFen
             )
         }
     }
@@ -217,7 +232,10 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
                 installedModelIds = modelManager.installedModels.value.map { it.id },
                 bondLevel = state.bondLevel,
                 bondExp = state.bondExp,
-                bondExpNext = state.bondExpNext
+                bondExpNext = state.bondExpNext,
+                authToken = state.authToken,
+                authUsername = state.authUsername,
+                balanceFen = state.balanceFen
             )
         )
     }
@@ -330,6 +348,10 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun setupWebSocket() {
+        wsClient.onBalanceFen = { fen ->
+            _uiState.update { it.copy(balanceFen = fen) }
+            persistCurrentSettings()
+        }
         wsClient.onInterruptAck = {
             rawStreamingText = ""
             audioPlayer.interrupt()
@@ -384,15 +406,26 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
                     isContinuousActive = false,
                     isRecording = false,
                     micVolume = 0f,
-                    errorMessage = if (wasContinuous || current.isLoading) {
-                        "连接中断了，请再试一次"
-                    } else {
-                        current.errorMessage
+                    errorMessage = when {
+                        err.contains("4401") || err.contains("401") -> {
+                            if (lastAuthPromptKind == AuthErrorKind.LOGIN_REQUIRED) current.errorMessage
+                            else { lastAuthPromptKind = AuthErrorKind.LOGIN_REQUIRED; loginPromptText }
+                        }
+                        err.contains("4402") || err.contains("402") -> {
+                            if (lastAuthPromptKind == AuthErrorKind.INSUFFICIENT_BALANCE) current.errorMessage
+                            else { lastAuthPromptKind = AuthErrorKind.INSUFFICIENT_BALANCE; balancePromptText }
+                        }
+                        wasContinuous || current.isLoading -> "连接中断了，请再试一次"
+                        else -> current.errorMessage
                     }
                 )
             }
         }
-        wsClient.onDisconnected = { _ ->
+        wsClient.onDisconnected = { code, _ ->
+            when (code) {
+                4401 -> notifyLoginRequired()
+                4402 -> notifyInsufficientBalance()
+            }
             rawStreamingText = ""
             if (_uiState.value.isContinuousActive) {
                 voiceTurnEpoch++
@@ -799,8 +832,185 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
         return withoutKey.take(160)
     }
 
+    // --- 账号与余额（服务端计费闸门） ---
+
+    private fun isLocallyConfiguredNow(): Boolean {
+        val s = _uiState.value
+        return LocalChatLogic.isLocallyConfigured(s.llmProvider, s.llmBaseUrl, s.llmApiKey, s.llmModel)
+    }
+
+    private fun notifyAuthPrompt(kind: AuthErrorKind, message: String) {
+        if (lastAuthPromptKind == kind) return
+        lastAuthPromptKind = kind
+        _uiState.update { it.copy(errorMessage = message) }
+    }
+
+    private fun notifyLoginRequired() = notifyAuthPrompt(AuthErrorKind.LOGIN_REQUIRED, loginPromptText)
+
+    private fun notifyInsufficientBalance(balanceFen: Long? = null) {
+        if (balanceFen != null) {
+            _uiState.update { it.copy(balanceFen = balanceFen) }
+            persistCurrentSettings()
+        }
+        notifyAuthPrompt(AuthErrorKind.INSUFFICIENT_BALANCE, balancePromptText)
+    }
+
+    private fun resetAuthPrompt() {
+        lastAuthPromptKind = null
+    }
+
+    private fun handleAuthError(error: AuthException) {
+        when (error.kind) {
+            AuthErrorKind.LOGIN_REQUIRED, AuthErrorKind.INVALID_CREDENTIALS -> notifyLoginRequired()
+            AuthErrorKind.INSUFFICIENT_BALANCE -> notifyInsufficientBalance(error.balanceFen)
+            else -> _uiState.update { it.copy(errorMessage = error.message) }
+        }
+    }
+
+    // 发送前闸门：已登录或已配置本机 LLM 时放行；两者皆无时提示登录、不发请求。
+    private fun serverGateBlocked(): Boolean {
+        if (_uiState.value.isLoggedIn) return false
+        if (isLocallyConfiguredNow()) return false
+        notifyLoginRequired()
+        return true
+    }
+
+    fun register(username: String, password: String) = authWithCredentials(username, password, register = true)
+
+    fun login(username: String, password: String) = authWithCredentials(username, password, register = false)
+
+    private fun authWithCredentials(username: String, password: String, register: Boolean) {
+        val name = username.trim()
+        if (name.isEmpty() || password.isEmpty()) {
+            _uiState.update { it.copy(authMessage = "请输入用户名和密码") }
+            return
+        }
+        _uiState.update { it.copy(isAuthLoading = true, authMessage = null) }
+        viewModelScope.launch {
+            val result = if (register) repository.register(name, password) else repository.login(name, password)
+            result.fold(
+                onSuccess = { resp ->
+                    val token = resp.token.trim()
+                    if (token.isEmpty()) {
+                        _uiState.update { it.copy(isAuthLoading = false, authMessage = "登录响应缺少令牌，请稍后重试") }
+                        return@fold
+                    }
+                    ApiClient.authToken = token
+                    val account = resp.account
+                    _uiState.update { current ->
+                        current.copy(
+                            isAuthLoading = false,
+                            authToken = token,
+                            authUsername = account?.username?.takeIf { it.isNotBlank() } ?: name,
+                            balanceFen = account?.balanceFen ?: current.balanceFen,
+                            authMessage = null
+                        )
+                    }
+                    resetAuthPrompt()
+                    persistCurrentSettings()
+                },
+                onFailure = { e ->
+                    _uiState.update { current ->
+                        current.copy(
+                            isAuthLoading = false,
+                            authMessage = (e as? AuthException)?.message ?: "登录失败，请稍后重试"
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun refreshAuthMe() {
+        if (!_uiState.value.isLoggedIn) return
+        viewModelScope.launch {
+            repository.me().fold(
+                onSuccess = { resp ->
+                    val account = resp.account
+                    _uiState.update { current ->
+                        current.copy(
+                            authUsername = account?.username?.takeIf { it.isNotBlank() } ?: current.authUsername,
+                            balanceFen = account?.balanceFen ?: current.balanceFen,
+                            authTodayCalls = resp.usage?.todayCalls ?: current.authTodayCalls,
+                            authTodayCostFen = resp.usage?.todayCostFen ?: current.authTodayCostFen
+                        )
+                    }
+                    persistCurrentSettings()
+                },
+                onFailure = { e ->
+                    val authError = e as? AuthException
+                    if (authError != null && (authError.kind == AuthErrorKind.LOGIN_REQUIRED || authError.kind == AuthErrorKind.INVALID_CREDENTIALS)) {
+                        ApiClient.authToken = ""
+                        _uiState.update { current ->
+                            current.copy(authToken = "", authUsername = "", balanceFen = 0L, authTodayCalls = 0L, authTodayCostFen = 0L)
+                        }
+                        persistCurrentSettings()
+                        notifyLoginRequired()
+                    }
+                }
+            )
+        }
+    }
+
+    fun redeem(code: String) {
+        if (!_uiState.value.isLoggedIn) {
+            notifyLoginRequired()
+            return
+        }
+        val trimmed = code.trim()
+        if (trimmed.isEmpty()) {
+            _uiState.update { it.copy(authMessage = "请输入兑换码") }
+            return
+        }
+        _uiState.update { it.copy(isAuthLoading = true, authMessage = null) }
+        viewModelScope.launch {
+            repository.redeem(trimmed).fold(
+                onSuccess = { resp ->
+                    val balance = resp.account?.balanceFen ?: resp.balanceFen
+                    _uiState.update { current ->
+                        current.copy(
+                            isAuthLoading = false,
+                            balanceFen = balance ?: current.balanceFen,
+                            authUsername = resp.account?.username?.takeIf { it.isNotBlank() } ?: current.authUsername,
+                            authMessage = "兑换成功，当前余额 " + formatBalanceFen(balance ?: current.balanceFen)
+                        )
+                    }
+                    resetAuthPrompt()
+                    persistCurrentSettings()
+                },
+                onFailure = { e ->
+                    _uiState.update { current ->
+                        current.copy(
+                            isAuthLoading = false,
+                            authMessage = (e as? AuthException)?.message ?: "兑换失败，请稍后重试"
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun logout() {
+        repository.logout()
+        resetAuthPrompt()
+        _uiState.update { current ->
+
+            current.copy(
+                authToken = "",
+                authUsername = "",
+                balanceFen = 0L,
+                authTodayCalls = 0L,
+                authTodayCostFen = 0L,
+                isAuthLoading = false,
+                authMessage = null
+            )
+        }
+        persistCurrentSettings()
+    }
+
     fun sendMessage(text: String) {
         if (text.isBlank()) return
+        if (serverGateBlocked()) return
         val personaId = activePersonaId()
 
         val userMessage = ChatMessage(
@@ -884,6 +1094,9 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
                 playPersonaVoice(resp.audioBase64, resp.text, resp.emotion)
                 scheduleActionReset(resp.action, actionStartNanos)
                 addBondExp(3)
+            }.onFailure { e ->
+                _uiState.update { it.copy(isLoading = false) }
+                if (e is AuthException) handleAuthError(e)
             }
         }
     }
@@ -896,6 +1109,10 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
         val partnerName = _uiState.value.activeModel?.name ?: "星野"
         if (cameraBitmap == null || cameraBitmap.isRecycled) {
             sendMessage(prompt.ifBlank { "${partnerName}，看看我们眼前的现实世界~" })
+            return
+        }
+        if (serverGateBlocked()) {
+            cameraBitmap.recycle()
             return
         }
 
@@ -985,8 +1202,9 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
                 playPersonaVoice(resp.audioBase64, resp.text, resp.emotion)
                 scheduleActionReset(resp.action, actionStartNanos)
                 addBondExp(4)
-            }.onFailure {
+            }.onFailure { e ->
                 _uiState.update { it.copy(isLoading = false) }
+                if (e is AuthException) handleAuthError(e)
             }
         }
     }
@@ -1334,6 +1552,7 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
             }
             return
         }
+        if (nextActive && serverGateBlocked()) return
         voiceTurnEpoch++
         rawStreamingText = ""
         if (nextActive) {
@@ -1430,11 +1649,16 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
                 }
             }.onFailure { err ->
                 android.util.Log.w("PersonaViewModel", "语音识别失败", err)
-                _uiState.update {
-                    it.copy(
-                        isLoading = false,
-                        errorMessage = "语音识别暂时不可用，请稍后重试"
-                    )
+                if (err is AuthException) {
+                    _uiState.update { it.copy(isLoading = false) }
+                    handleAuthError(err)
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            errorMessage = "语音识别暂时不可用，请稍后重试"
+                        )
+                    }
                 }
             }
         }
@@ -1786,6 +2010,7 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             // 本机 LLM 配置只存本机 SharedPreferences（上文 persistCurrentSettings 已落盘），绝不下发服务端。
             repository.updateAsrConfig(asrProvider, asrBaseUrl.trim(), asrApiKey, asrModel.trim(), asrLanguage)
+            if (serverChanged) refreshAuthMe()
             if (serverChanged) {
                 val active = modelManager.activeModel.value
                 repository.switchPersona(active.id)
@@ -1806,6 +2031,7 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun dismissError() {
+        resetAuthPrompt()
         _uiState.update { it.copy(errorMessage = null) }
     }
 
@@ -1884,6 +2110,7 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
             )
         }
         // 本机 LLM 配置只更新本机 SharedPreferences，不再同步到服务端。
+        resetAuthPrompt()
         persistCurrentSettings()
     }
 

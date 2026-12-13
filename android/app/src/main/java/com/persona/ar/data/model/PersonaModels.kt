@@ -104,7 +104,8 @@ data class ChatResponse(
     @SerializedName("audio_format") val audioFormat: String = "mp3",
     @SerializedName("affinity_change") val affinityChange: Int,
     @SerializedName("current_affinity") val currentAffinity: Int,
-    val mood: String
+    val mood: String,
+    @SerializedName("balance_fen") val balanceFen: Long? = null
 )
 
 data class TouchRequest(
