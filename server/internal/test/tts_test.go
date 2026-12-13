@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ShanWuYinShe/persona_ar/server/internal/billing"
 	"github.com/ShanWuYinShe/persona_ar/server/internal/model"
 	"github.com/ShanWuYinShe/persona_ar/server/internal/persona"
 	"github.com/ShanWuYinShe/persona_ar/server/internal/tts"
@@ -42,6 +43,9 @@ func fakeSynthForTest(_ context.Context, req tts.SynthRequest) ([]byte, error) {
 	return fakeAudioFor(req), nil
 }
 
+// testHarnessToken 既有集成测试共用的登录 token（setupTestRouter 注入），账号在 TestMain 预充大额余额避免被扣穿。
+var testHarnessToken string
+
 func TestMain(m *testing.M) {
 	dataRoot, err := os.MkdirTemp("", "persona-server-test-*")
 	if err != nil {
@@ -59,6 +63,17 @@ func TestMain(m *testing.M) {
 	})
 	persona.DefaultMemoryManager = persona.NewMemoryManager(filepath.Join(dataRoot, "memories.json"))
 	persona.DefaultEngine = persona.NewEngine(filepath.Join(dataRoot, "user_states.json"))
+	billing.DefaultStore = billing.NewStore(filepath.Join(dataRoot, "billing"), "test-harness-secret", 100)
+	if _, tok, rerr := billing.DefaultStore.Register("harness_user", "harness-password"); rerr != nil {
+		fmt.Fprintf(os.Stderr, "创建测试计费账号失败: %v", rerr)
+		os.Exit(1)
+	} else {
+		testHarnessToken = tok
+	}
+	if _, terr := billing.DefaultStore.TopUp("harness_user", 1000000000, "test harness"); terr != nil {
+		fmt.Fprintf(os.Stderr, "测试计费账号充值失败: %v", terr)
+		os.Exit(1)
+	}
 	code := m.Run()
 	_ = os.RemoveAll(dataRoot)
 	os.Exit(code)

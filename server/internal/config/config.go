@@ -55,6 +55,22 @@ type Config struct {
 	LLMDailyCallsPerUser int
 	// LLMDailyCallsGlobal 全局每日外部 LLM 调用配额（最终成本闸门）：随机 user_id 也不能绕过，超限同样回退启发式。
 	LLMDailyCallsGlobal int
+
+	// ===== 账号与计费（billing）=====
+	// SignupBonusFen 注册赠送余额（分）。
+	SignupBonusFen int
+	// LLMPriceInputFenPer1K 每 1K 输入 token 价格（分）。
+	LLMPriceInputFenPer1K float64
+	// LLMPriceOutputFenPer1K 每 1K 输出 token 价格（分）。
+	LLMPriceOutputFenPer1K float64
+	// AuthSecret JWT 风格 token 的 HMAC 密钥；未设置则首次启动生成并持久化到账单目录（0600）。
+	AuthSecret string
+	// AdminToken 管理接口凭证（X-Admin-Token）；未配置时管理接口回 503。
+	AdminToken string
+	// BillingDir 账单数据目录；空则用进程工作目录下 data/billing。
+	BillingDir string
+	// VisionEstTokensPerImage 视觉请求预授权时每张图片估算的输入 token 数。
+	VisionEstTokensPerImage int
 }
 
 var Settings *Config
@@ -79,6 +95,13 @@ func LoadConfig() *Config {
 	chatRateLimitBurst := getEnvInt("CHAT_RATE_LIMIT_BURST", 10)
 	llmDailyCallsPerUser := getEnvInt("LLM_DAILY_CALLS_PER_USER", 300)
 	llmDailyCallsGlobal := getEnvInt("LLM_DAILY_CALLS_GLOBAL", 1000)
+	signupBonusFen := getEnvInt("SIGNUP_BONUS_FEN", 100)
+	llmPriceInputFenPer1K := getEnvFloat("LLM_PRICE_INPUT_FEN_PER_1K", 0.2)
+	llmPriceOutputFenPer1K := getEnvFloat("LLM_PRICE_OUTPUT_FEN_PER_1K", 0.6)
+	authSecret := getEnv("AUTH_SECRET", "")
+	adminToken := getEnv("ADMIN_TOKEN", "")
+	billingDir := getEnv("BILLING_DIR", "")
+	visionEstTokensPerImage := getEnvInt("VISION_EST_TOKENS_PER_IMAGE", 1500)
 	ttsEnabled := getEnvBool("TTS_ENABLED", true)
 	ttsVoice := getEnv("TTS_VOICE", "zh-CN-XiaoyiNeural")
 	ttsVoiceMale := getEnv("TTS_VOICE_MALE", "zh-CN-YunxiNeural")
@@ -92,21 +115,28 @@ func LoadConfig() *Config {
 	ttsOpenAIVoice := getEnv("TTS_OPENAI_VOICE", "alloy")
 
 	return &Config{
-		Host:                   host,
-		Port:                   port,
-		LLMProvider:            llmProvider,
-		LLMAPIKey:              llmAPIKey,
-		LLMBaseURL:             llmBaseURL,
-		LLMModel:               llmModel,
-		LLMMaxTokens:           llmMaxTokens,
-		LLMTimeoutSeconds:      llmTimeoutSeconds,
-		AllowClientLLMConfig:   allowClientLLMConfig,
-		MaxRequestBytes:        maxRequestBytes,
-		MaxMessageRunes:        maxMessageRunes,
-		ChatRateLimitPerMinute: chatRateLimitPerMinute,
-		ChatRateLimitBurst:     chatRateLimitBurst,
-		LLMDailyCallsPerUser:   llmDailyCallsPerUser,
-		LLMDailyCallsGlobal:    llmDailyCallsGlobal,
+		Host:                    host,
+		Port:                    port,
+		LLMProvider:             llmProvider,
+		LLMAPIKey:               llmAPIKey,
+		LLMBaseURL:              llmBaseURL,
+		LLMModel:                llmModel,
+		LLMMaxTokens:            llmMaxTokens,
+		LLMTimeoutSeconds:       llmTimeoutSeconds,
+		AllowClientLLMConfig:    allowClientLLMConfig,
+		MaxRequestBytes:         maxRequestBytes,
+		MaxMessageRunes:         maxMessageRunes,
+		ChatRateLimitPerMinute:  chatRateLimitPerMinute,
+		ChatRateLimitBurst:      chatRateLimitBurst,
+		LLMDailyCallsPerUser:    llmDailyCallsPerUser,
+		LLMDailyCallsGlobal:     llmDailyCallsGlobal,
+		SignupBonusFen:          signupBonusFen,
+		LLMPriceInputFenPer1K:   llmPriceInputFenPer1K,
+		LLMPriceOutputFenPer1K:  llmPriceOutputFenPer1K,
+		AuthSecret:              authSecret,
+		AdminToken:              adminToken,
+		BillingDir:              billingDir,
+		VisionEstTokensPerImage: visionEstTokensPerImage,
 
 		TTSProvider:    ttsProvider,
 		TTSProxy:       ttsProxy,
@@ -136,6 +166,19 @@ func getEnvInt(key string, defaultVal int) int {
 	}
 	v, err := strconv.Atoi(raw)
 	if err != nil || v <= 0 {
+		return defaultVal
+	}
+	return v
+}
+
+// getEnvFloat 读取浮点环境变量；解析失败或为负数时回退默认（0 表示免费价，允许但计费仍有最低 1 分）。
+func getEnvFloat(key string, defaultVal float64) float64 {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return defaultVal
+	}
+	v, err := strconv.ParseFloat(raw, 64)
+	if err != nil || v < 0 {
 		return defaultVal
 	}
 	return v

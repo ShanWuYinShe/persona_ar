@@ -1,8 +1,10 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"runtime"
+	"strconv"
 	"time"
 	"unicode/utf8"
 
@@ -52,10 +54,10 @@ func RegisterRoutes(r *gin.Engine) {
 		chatLimiter := chatRateLimiterFromSettings()
 
 		// 1. 对话交互
-		apiV1.POST("/chat/interact", chatLimiter.handler(), handleChatInteract)
+		apiV1.POST("/chat/interact", chatLimiter.handler(), billingGateMiddleware(), handleChatInteract)
 
 		// 2. 语音/对讲交互
-		apiV1.POST("/voice/interact", chatLimiter.handler(), handleVoiceInteract)
+		apiV1.POST("/voice/interact", chatLimiter.handler(), billingGateMiddleware(), handleVoiceInteract)
 
 		// 3. 触碰互动
 		apiV1.POST("/persona/touch", chatLimiter.handler(), handlePersonaTouch)
@@ -70,8 +72,14 @@ func RegisterRoutes(r *gin.Engine) {
 		apiV1.POST("/persona/reset", handlePersonaReset)
 
 		// 7. 实景多模态视觉交互 (摄像头物理画面交融)
-		apiV1.POST("/vision/interact", chatLimiter.handler(), handleVisionInteract)
+		apiV1.POST("/vision/interact", chatLimiter.handler(), billingGateMiddleware(), handleVisionInteract)
 	}
+
+	// 账号认证（单独 IP 限流防撞库/批量注册）与管理员接口
+	authLimiter := newChatRateLimiter(10, 10)
+	authLimiter.label = "认证限流"
+	RegisterAuthRoutes(apiV1, authLimiter)
+	RegisterAdminRoutes(apiV1)
 
 	// 注册商城工坊、大模型配置、语音识别 (ASR) 与全双工 WebSocket
 	RegisterStoreRoutes(apiV1)
@@ -94,6 +102,16 @@ func messageExceedsLimit(c *gin.Context, text string) bool {
 	return false
 }
 
+// writeChatEngineError 统一聊天三接口的引擎错误：余额不足映射 402，其余 500。
+func writeChatEngineError(c *gin.Context, err error) {
+	var insufficient *persona.InsufficientBalanceError
+	if errors.As(err, &insufficient) {
+		writeInsufficientBalance(c, insufficient.BalanceFen)
+		return
+	}
+	c.JSON(http.StatusInternalServerError, gin.H{"detail": err.Error()})
+}
+
 func handleChatInteract(c *gin.Context) {
 	var req model.ChatRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -112,10 +130,11 @@ func handleChatInteract(c *gin.Context) {
 
 	resp, err := persona.DefaultEngine.ChatWithPersonaVoice(c.Request.Context(), userID, req.PersonaID, req.Message, req.Voice, req.Gender, req.PersonaName, req.PersonaDesc)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"detail": err.Error()})
+		writeChatEngineError(c, err)
 		return
 	}
 
+	c.Header("X-Balance-Fen", strconv.FormatInt(resp.BalanceFen, 10))
 	c.JSON(http.StatusOK, resp)
 }
 
@@ -144,10 +163,11 @@ func handleVoiceInteract(c *gin.Context) {
 
 	resp, err := persona.DefaultEngine.ChatWithPersonaVoice(c.Request.Context(), userID, req.PersonaID, msg, req.Voice, req.Gender, req.PersonaName, req.PersonaDesc)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"detail": err.Error()})
+		writeChatEngineError(c, err)
 		return
 	}
 
+	c.Header("X-Balance-Fen", strconv.FormatInt(resp.BalanceFen, 10))
 	c.JSON(http.StatusOK, resp)
 }
 
@@ -261,9 +281,10 @@ func handleVisionInteract(c *gin.Context) {
 
 	resp, err := persona.DefaultEngine.VisionChatWithPersonaVoice(c.Request.Context(), userID, req.PersonaID, req.Message, req.ImageBase64, req.Voice, req.Gender, req.PersonaName, req.PersonaDesc)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"detail": err.Error()})
+		writeChatEngineError(c, err)
 		return
 	}
 
+	c.Header("X-Balance-Fen", strconv.FormatInt(resp.BalanceFen, 10))
 	c.JSON(http.StatusOK, resp)
 }

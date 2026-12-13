@@ -71,6 +71,8 @@ type ChatResponse struct {
 	AffinityChange  int         `json:"affinity_change"`
 	CurrentAffinity int         `json:"current_affinity"`
 	Mood            string      `json:"mood"`
+	// BalanceFen 结算后账号余额（分）。仅走外部 LLM 结算或启发式带账号时有值，引擎直调无账号时为 0。
+	BalanceFen int64 `json:"balance_fen"`
 }
 
 type VoiceInteractRequest struct {

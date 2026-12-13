@@ -26,6 +26,7 @@ type chatRateLimiter struct {
 	buckets         map[string]*tokenBucket
 	refillPerSecond float64
 	burst           int
+	label           string
 	now             func() time.Time
 }
 
@@ -83,7 +84,11 @@ func (l *chatRateLimiter) handler() gin.HandlerFunc {
 		if retryAfterSec < 1 {
 			retryAfterSec = 1
 		}
-		log.Printf("[聊天限流] IP=%s user_id=%s 触发 IP 限流，%ds 后重试", c.ClientIP(), userID, retryAfterSec)
+		label := l.label
+		if label == "" {
+			label = "聊天限流"
+		}
+		log.Printf("[%s] IP=%s user_id=%s 触发 IP 限流，%ds 后重试", label, c.ClientIP(), userID, retryAfterSec)
 		c.Header("Retry-After", strconv.Itoa(retryAfterSec))
 		c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{
 			"error":          "rate_limited",
