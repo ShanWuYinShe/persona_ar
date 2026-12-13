@@ -8,11 +8,15 @@ import com.persona.ar.data.model.AuthErrorMapper
 import com.persona.ar.data.model.AuthException
 import com.persona.ar.data.model.AuthMeResponse
 import com.persona.ar.data.model.AuthTokenResponse
+import com.persona.ar.data.model.ChangePasswordRequest
+import com.persona.ar.data.model.CheckinResponse
 import com.persona.ar.data.model.CreatePayOrderRequest
 import com.persona.ar.data.model.CreatePayOrderResponse
+import com.persona.ar.data.model.LedgerResponse
 import com.persona.ar.data.model.PayErrorMapper
 import com.persona.ar.data.model.PayOrderResponse
 import com.persona.ar.data.model.PayProvidersResponse
+import com.persona.ar.data.model.RegisterRequest
 import com.persona.ar.data.model.RedeemRequest
 import com.persona.ar.data.model.RedeemResponse
 import com.persona.ar.data.model.ActionType
@@ -51,13 +55,40 @@ class PersonaRepository {
     private val _isServerReachable = MutableStateFlow(false)
     val isServerReachable: StateFlow<Boolean> = _isServerReachable.asStateFlow()
 
-    suspend fun register(username: String, password: String): Result<AuthTokenResponse> =
-        authCall { ApiClient.service.register(AuthCredentialsRequest(username.trim(), password)) }
+    /** 注册：inviteCode 为空时不发送该字段；非空时邀请人/被邀请人返利由服务端处理。 */
+    suspend fun register(username: String, password: String, inviteCode: String = ""): Result<AuthTokenResponse> =
+        authCall {
+            ApiClient.service.register(
+                RegisterRequest(username.trim(), password, inviteCode.trim().takeIf { it.isNotEmpty() })
+            )
+        }
 
     suspend fun login(username: String, password: String): Result<AuthTokenResponse> =
         authCall { ApiClient.service.login(AuthCredentialsRequest(username.trim(), password)) }
 
     suspend fun me(): Result<AuthMeResponse> = authCall { ApiClient.service.authMe() }
+
+    /** 修改密码：成功后由调用方用返回 token 替换本地 token（旧 token 已失效）。 */
+    suspend fun changePassword(oldPassword: String, newPassword: String): Result<AuthTokenResponse> =
+        authCall { ApiClient.service.changePassword(ChangePasswordRequest(oldPassword, newPassword)) }
+
+    /** 每日签到：成功返回奖励与新余额；409 already_checked_in 走 AuthErrorMapper 的 ALREADY_CHECKED_IN。 */
+    suspend fun checkin(): Result<CheckinResponse> =
+        authCall { ApiClient.service.checkin() }
+
+    suspend fun ledger(before: String? = null, limit: Int = 50): Result<LedgerResponse> =
+        authCall { ApiClient.service.ledger(limit = limit, before = before?.trim()?.takeIf { it.isNotEmpty() }) }
+
+    /** 通知服务端退出并吊销令牌；无论成败都由调用方清本地会话（离线退出也必须可用）。 */
+    suspend fun logoutOnServer() {
+        withContext(Dispatchers.IO) {
+            try {
+                ApiClient.service.logout()
+            } catch (e: Exception) {
+                // 退出是尽力而为：网络失败时本地清 token 仍是正确收尾。
+            }
+        }
+    }
 
     suspend fun redeem(code: String): Result<RedeemResponse> =
         authCall { ApiClient.service.redeem(RedeemRequest(code.trim())) }

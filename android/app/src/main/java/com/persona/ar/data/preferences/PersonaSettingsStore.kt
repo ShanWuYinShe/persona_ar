@@ -41,7 +41,12 @@ data class PersonaSettingsSnapshot(
     @SerializedName("bond_exp_next") val bondExpNext: Int = 100,
     @SerializedName("auth_token") val authToken: String = "",
     @SerializedName("auth_username") val authUsername: String = "",
-    @SerializedName("balance_fen") val balanceFen: Long = 0L
+    @SerializedName("balance_fen") val balanceFen: Long = 0L,
+    /** 本人邀请码缓存：离线打开设置页也能展示/复制，登录后由 /auth/me 刷新。 */
+    @SerializedName("invite_code") val inviteCode: String = "",
+    @SerializedName("checkin_checked_in_today") val checkinCheckedInToday: Boolean = false,
+    @SerializedName("checkin_amount_fen") val checkinAmountFen: Long = 0L,
+    @SerializedName("checkin_streak") val checkinStreak: Int = 0
 ) {
     fun resolvedVoiceMode(): VoiceMode =
         runCatching { VoiceMode.valueOf(voiceMode) }.getOrDefault(VoiceMode.CONTINUOUS_NATURAL)
@@ -108,7 +113,10 @@ object PersonaSettingsCodec {
             bondExpNext = safeNext,
             authToken = snapshot.authToken.trim(),
             authUsername = snapshot.authUsername.trim(),
-            balanceFen = snapshot.balanceFen.coerceAtLeast(0L)
+            balanceFen = snapshot.balanceFen.coerceAtLeast(0L),
+            inviteCode = snapshot.inviteCode.trim(),
+            checkinAmountFen = snapshot.checkinAmountFen.coerceAtLeast(0L),
+            checkinStreak = snapshot.checkinStreak.coerceAtLeast(0)
         )
     }
 }

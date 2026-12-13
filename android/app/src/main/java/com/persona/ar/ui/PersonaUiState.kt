@@ -9,6 +9,7 @@ import com.persona.ar.data.model.ChatMessage
 import com.persona.ar.data.model.MemoryItem
 import com.persona.ar.data.model.PersonaModelManifest
 import com.persona.ar.data.model.PersonaStatus
+import com.persona.ar.data.model.LedgerEntry
 import com.persona.ar.data.model.PayAmountDefaults
 import com.persona.ar.data.model.PayOrderStatus
 import com.persona.ar.data.model.PayPhase
@@ -92,7 +93,23 @@ data class PersonaUiState(
     val authTodayCalls: Long = 0L,
     val authTodayCostFen: Long = 0L,
     val isAuthLoading: Boolean = false,
+    val inviteCode: String = "",
+    val checkinCheckedInToday: Boolean = false,
+    val checkinAmountFen: Long = 0L,
+    val checkinStreak: Int = 0,
+    val isCheckinLoading: Boolean = false,
     val authMessage: String? = null,
+    /** 成功类账号提示（签到/改密成功），与红色错误 authMessage 分开渲染。 */
+    val authSuccessMessage: String? = null,
+    /** 改密成功计数：设置页据此清旧/新密码输入并收起修改区。 */
+    val passwordChangeSuccessCount: Int = 0,
+    // 账单（余额流水）：对话框开关、已加载页与翻页/错误态
+    val isLedgerOpen: Boolean = false,
+    val ledgerEntries: List<LedgerEntry> = emptyList(),
+    val ledgerHasMore: Boolean = false,
+    val isLedgerLoading: Boolean = false,
+    val isLedgerLoadingMore: Boolean = false,
+    val ledgerError: String? = null,
     // 充值（支付渠道与订单轮询）：对话框打开、渠道/预设、所选金额与渠道、等待态订单
     val isPayDialogOpen: Boolean = false,
     val payPhase: PayPhase = PayPhase.IDLE,

@@ -47,6 +47,7 @@ import com.persona.ar.BuildConfig
 import com.persona.ar.ar.HuaweiAREngineCameraView
 import com.persona.ar.character.Character3DRenderer
 import com.persona.ar.character.skeleton.SkeletonStance
+import com.persona.ar.ui.components.BillingDialog
 import com.persona.ar.ui.components.ChatOverlay
 import com.persona.ar.ui.components.MemoryNotebookDialog
 import com.persona.ar.ui.components.PayDialog
@@ -1053,11 +1054,21 @@ fun PersonaMainScreen(
                 isLoggedIn = uiState.isLoggedIn,
                 isAuthLoading = uiState.isAuthLoading,
                 authMessage = uiState.authMessage,
+                currentInviteCode = uiState.inviteCode,
+                checkinCheckedInToday = uiState.checkinCheckedInToday,
+                checkinAmountFen = uiState.checkinAmountFen,
+                checkinStreak = uiState.checkinStreak,
+                isCheckinLoading = uiState.isCheckinLoading,
+                authSuccessMessage = uiState.authSuccessMessage,
+                passwordChangeSuccessCount = uiState.passwordChangeSuccessCount,
                 onLogin = { u, pw -> viewModel.login(u, pw) },
-                onRegister = { u, pw -> viewModel.register(u, pw) },
+                onRegister = { u, pw, invite -> viewModel.register(u, pw, invite) },
                 onRedeem = { code -> viewModel.redeem(code) },
                 onOpenPay = { viewModel.openPayDialog() },
                 onLogout = { viewModel.logout() },
+                onCheckin = { viewModel.checkIn() },
+                onOpenBilling = { viewModel.openBilling() },
+                onChangePassword = { oldPw, newPw -> viewModel.changePassword(oldPw, newPw) },
                 onDismiss = { viewModel.setSettingsOpen(false) },
                 onSelectVoiceMode = { mode -> viewModel.setVoiceMode(mode) },
                 onSelectBubbleMode = { mode -> viewModel.setBubbleDisplayMode(mode) },
@@ -1101,6 +1112,19 @@ fun PersonaMainScreen(
                 onRetry = { viewModel.retryPay() },
                 onCheckNow = { viewModel.onPayResume() },
                 onPayUrlConsumed = { viewModel.consumePayUrl() }
+            )
+        }
+
+        if (uiState.isLedgerOpen) {
+            BillingDialog(
+                entries = uiState.ledgerEntries,
+                hasMore = uiState.ledgerHasMore,
+                isLoading = uiState.isLedgerLoading,
+                isLoadingMore = uiState.isLedgerLoadingMore,
+                errorMessage = uiState.ledgerError,
+                onDismiss = { viewModel.closeBilling() },
+                onLoadMore = { viewModel.loadMoreLedger() },
+                onRetry = { viewModel.refreshLedger() }
             )
         }
     }

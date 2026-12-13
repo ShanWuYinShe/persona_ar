@@ -1,5 +1,7 @@
 package com.persona.ar.ui.components
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 
 import androidx.compose.foundation.background
@@ -9,6 +11,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
@@ -39,9 +42,11 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.persona.ar.character.skeleton.SkeletonStance
 import com.persona.ar.data.model.ActionType
+import com.persona.ar.data.model.BillingLedgerPolicy
 import com.persona.ar.data.model.BubbleDisplayMode
 import com.persona.ar.data.model.VoiceMode
 import com.persona.ar.data.model.formatBalanceFen
+import kotlinx.coroutines.delay
 
 /**
  * 卡通二游风格的系统与交互设置公告板
@@ -101,11 +106,21 @@ fun SettingsDialog(
     isLoggedIn: Boolean = false,
     isAuthLoading: Boolean = false,
     authMessage: String? = null,
+    currentInviteCode: String = "",
+    checkinCheckedInToday: Boolean = false,
+    checkinAmountFen: Long = 0L,
+    checkinStreak: Int = 0,
+    isCheckinLoading: Boolean = false,
+    authSuccessMessage: String? = null,
+    passwordChangeSuccessCount: Int = 0,
     onLogin: (username: String, password: String) -> Unit = { _, _ -> },
-    onRegister: (username: String, password: String) -> Unit = { _, _ -> },
+    onRegister: (username: String, password: String, inviteCode: String) -> Unit = { _, _, _ -> },
     onRedeem: (code: String) -> Unit = {},
     onOpenPay: () -> Unit = {},
     onLogout: () -> Unit = {},
+    onCheckin: () -> Unit = {},
+    onOpenBilling: () -> Unit = {},
+    onChangePassword: (oldPassword: String, newPassword: String) -> Unit = { _, _ -> },
     /** 点击后立即触发 3D 手办动作照出（无需等待对话） */
     onPreviewAction: (ActionType) -> Unit = {},
     /** 直接切换到站立姿态 */
@@ -133,6 +148,32 @@ fun SettingsDialog(
     var authPassword by remember { mutableStateOf("") }
     var showAuthPassword by remember { mutableStateOf(false) }
     var redeemCodeInput by remember { mutableStateOf("") }
+    var inviteCodeInput by remember { mutableStateOf("") }
+    var showChangePassword by remember { mutableStateOf(false) }
+    var oldPasswordInput by remember { mutableStateOf("") }
+    var newPasswordInput by remember { mutableStateOf("") }
+    var confirmPasswordInput by remember { mutableStateOf("") }
+    var showChangePasswordValues by remember { mutableStateOf(false) }
+    var passwordChangeError by remember { mutableStateOf<String?>(null) }
+    var inviteCopied by remember { mutableStateOf(false) }
+    val clipboardContext = LocalContext.current
+
+    LaunchedEffect(inviteCopied) {
+        if (inviteCopied) {
+            delay(2000)
+            inviteCopied = false
+        }
+    }
+    // 改密成功（ViewModel 用返回 token 续期后计数）：清输入并收起修改区
+    LaunchedEffect(passwordChangeSuccessCount) {
+        if (passwordChangeSuccessCount > 0) {
+            oldPasswordInput = ""
+            newPasswordInput = ""
+            confirmPasswordInput = ""
+            showChangePassword = false
+            passwordChangeError = null
+        }
+    }
 
     val borderColor = Color(0xFF281C38)
     val surfaceCream = Color(0xFFFFFDF9)
@@ -555,6 +596,19 @@ fun SettingsDialog(
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.fillMaxWidth()
                         )
+                        OutlinedTextField(
+                            value = inviteCodeInput,
+                            onValueChange = { inviteCodeInput = it },
+                            label = { Text("邀请码（可选）", fontSize = 10.sp) },
+                            singleLine = true,
+                            textStyle = LocalTextStyle.current.copy(fontSize = 11.sp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = Color.White,
+                                unfocusedContainerColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -570,7 +624,7 @@ fun SettingsDialog(
                                 title = if (isAuthLoading) "注册中..." else "注册",
                                 isSelected = false,
                                 activeColor = Color(0xFFFF5277),
-                                onClick = { if (!isAuthLoading) onRegister(authUsernameInput, authPassword) },
+                                onClick = { if (!isAuthLoading) onRegister(authUsernameInput, authPassword, inviteCodeInput) },
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -587,6 +641,70 @@ fun SettingsDialog(
                             color = Color(0xFF6B587B),
                             lineHeight = 14.sp
                         )
+                        Text(
+                            text = "邀请码",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = borderColor
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            SelectionContainer(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = currentInviteCode.ifBlank { "暂未获取到邀请码" },
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = borderColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            GameMiniChip(
+                                title = "复制",
+                                isSelected = false,
+                                activeColor = Color(0xFF7B61FF),
+                                onClick = {
+                                    val code = currentInviteCode.trim()
+                                    if (code.isNotEmpty()) {
+                                        val clipboard = clipboardContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                        clipboard?.setPrimaryClip(ClipData.newPlainText("邀请码", code))
+                                        inviteCopied = true
+                                    }
+                                },
+                                horizontalPadding = 10.dp
+                            )
+                        }
+                        if (inviteCopied) {
+                            Text(text = "已复制邀请码", fontSize = 10.sp, color = Color(0xFF2E7D32))
+                        }
+                        Text(
+                            text = "邀请好友，双方得余额：把邀请码发给好友，好友注册时填写后，双方都能获得余额奖励。",
+                            fontSize = 10.sp,
+                            color = Color(0xFF6B587B),
+                            lineHeight = 14.sp
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            GameMiniChip(
+                                title = if (isCheckinLoading) "签到中..." else BillingLedgerPolicy.checkinButtonText(checkinCheckedInToday, checkinAmountFen, checkinStreak),
+                                isSelected = checkinCheckedInToday,
+                                activeColor = Color(0xFF00C853),
+                                onClick = { if (!isCheckinLoading) onCheckin() },
+                                modifier = Modifier.weight(1f)
+                            )
+                            GameMiniChip(
+                                title = "账单",
+                                isSelected = false,
+                                activeColor = Color(0xFF00B0FF),
+                                onClick = onOpenBilling,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                         OutlinedTextField(
                             value = redeemCodeInput,
                             onValueChange = { redeemCodeInput = it },
@@ -619,13 +737,105 @@ fun SettingsDialog(
                                 modifier = Modifier.weight(1f)
                             )
                         }
-                        GameMiniChip(
-                            title = "充值",
-                            isSelected = false,
-                            activeColor = Color(0xFFFF5277),
-                            onClick = onOpenPay,
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            GameMiniChip(
+                                title = "充值",
+                                isSelected = false,
+                                activeColor = Color(0xFFFF5277),
+                                onClick = onOpenPay,
+                                modifier = Modifier.weight(1f)
+                            )
+                            GameMiniChip(
+                                title = if (showChangePassword) "收起修改密码" else "修改密码",
+                                isSelected = showChangePassword,
+                                activeColor = Color(0xFFFF9100),
+                                onClick = { showChangePassword = !showChangePassword },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        if (showChangePassword) {
+                            OutlinedTextField(
+                                value = oldPasswordInput,
+                                onValueChange = { oldPasswordInput = it },
+                                label = { Text("旧密码", fontSize = 10.sp) },
+                                singleLine = true,
+                                visualTransformation = if (showChangePasswordValues) VisualTransformation.None else PasswordVisualTransformation(),
+                                trailingIcon = {
+                                    IconButton(onClick = { showChangePasswordValues = !showChangePasswordValues }) {
+                                        Icon(
+                                            imageVector = if (showChangePasswordValues) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                            contentDescription = if (showChangePasswordValues) "隐藏密码" else "显示密码",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                },
+                                textStyle = LocalTextStyle.current.copy(fontSize = 11.sp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedContainerColor = Color.White,
+                                    unfocusedContainerColor = Color.White
+                                ),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = newPasswordInput,
+                                onValueChange = { newPasswordInput = it },
+                                label = { Text("新密码", fontSize = 10.sp) },
+                                singleLine = true,
+                                visualTransformation = if (showChangePasswordValues) VisualTransformation.None else PasswordVisualTransformation(),
+                                textStyle = LocalTextStyle.current.copy(fontSize = 11.sp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedContainerColor = Color.White,
+                                    unfocusedContainerColor = Color.White
+                                ),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = confirmPasswordInput,
+                                onValueChange = { confirmPasswordInput = it },
+                                label = { Text("确认新密码", fontSize = 10.sp) },
+                                singleLine = true,
+                                visualTransformation = if (showChangePasswordValues) VisualTransformation.None else PasswordVisualTransformation(),
+                                textStyle = LocalTextStyle.current.copy(fontSize = 11.sp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedContainerColor = Color.White,
+                                    unfocusedContainerColor = Color.White
+                                ),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            passwordChangeError?.let { err ->
+                                Text(
+                                    text = err,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFC62828),
+                                    lineHeight = 14.sp
+                                )
+                            }
+                            GameMiniChip(
+                                title = if (isAuthLoading) "修改中..." else "确认修改密码",
+                                isSelected = false,
+                                activeColor = Color(0xFFFF9100),
+                                onClick = {
+                                    passwordChangeError = when {
+                                        oldPasswordInput.isEmpty() || newPasswordInput.isEmpty() || confirmPasswordInput.isEmpty() ->
+                                            "请填写旧密码、新密码和确认密码"
+                                        newPasswordInput != confirmPasswordInput -> "两次输入的新密码不一致"
+                                        newPasswordInput == oldPasswordInput -> "新密码不能与旧密码相同"
+                                        else -> null
+                                    }
+                                    if (passwordChangeError == null && !isAuthLoading) {
+                                        onChangePassword(oldPasswordInput, newPasswordInput)
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
                     }
                     authMessage?.let { msg ->
                         Text(
@@ -633,6 +843,15 @@ fun SettingsDialog(
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             color = Color(0xFFC62828),
+                            lineHeight = 14.sp
+                        )
+                    }
+                    authSuccessMessage?.let { msg ->
+                        Text(
+                            text = msg,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF2E7D32),
                             lineHeight = 14.sp
                         )
                     }
