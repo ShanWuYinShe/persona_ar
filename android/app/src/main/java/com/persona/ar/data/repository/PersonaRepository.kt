@@ -214,7 +214,9 @@ class PersonaRepository {
         userId: String = "user_default",
         personaId: String? = null,
         voice: String? = null,
-        gender: String? = null
+        gender: String? = null,
+        personaName: String? = null,
+        personaDesc: String? = null
     ): Result<ChatResponse> =
         withContext(Dispatchers.IO) {
             try {
@@ -224,7 +226,9 @@ class PersonaRepository {
                         userId = userId,
                         personaId = personaId,
                         voice = voice,
-                        gender = gender
+                        gender = gender,
+                        personaName = personaName,
+                        personaDesc = personaDesc
                     )
                 )
                 if (response.isSuccessful && response.body() != null) {
@@ -248,7 +252,9 @@ class PersonaRepository {
         userId: String = "user_default",
         personaId: String? = null,
         voice: String? = null,
-        gender: String? = null
+        gender: String? = null,
+        personaName: String? = null,
+        personaDesc: String? = null
     ): Result<ChatResponse> = withContext(Dispatchers.IO) {
         try {
             val response = ApiClient.service.voiceInteract(
@@ -259,7 +265,9 @@ class PersonaRepository {
                     audioFormat = audioFormat,
                     textPrompt = textPrompt,
                     voice = voice,
-                    gender = gender
+                    gender = gender,
+                    personaName = personaName,
+                    personaDesc = personaDesc
                 )
             )
             if (response.isSuccessful && response.body() != null) {
@@ -282,7 +290,9 @@ class PersonaRepository {
         partnerName: String = "星野",
         personaId: String? = null,
         voice: String? = null,
-        gender: String? = null
+        gender: String? = null,
+        personaName: String? = null,
+        personaDesc: String? = null
     ): Result<ChatResponse> = withContext(Dispatchers.IO) {
         try {
             val response = ApiClient.service.visionInteract(
@@ -292,7 +302,9 @@ class PersonaRepository {
                     message = prompt,
                     imageBase64 = imageBase64,
                     voice = voice,
-                    gender = gender
+                    gender = gender,
+                    personaName = personaName,
+                    personaDesc = personaDesc
                 )
             )
             if (response.isSuccessful && response.body() != null) {
@@ -313,7 +325,9 @@ class PersonaRepository {
         userId: String = "user_default",
         personaId: String? = null,
         voice: String? = null,
-        gender: String? = null
+        gender: String? = null,
+        personaName: String? = null,
+        personaDesc: String? = null
     ): Result<TouchResponse> =
         withContext(Dispatchers.IO) {
             try {
@@ -323,7 +337,9 @@ class PersonaRepository {
                         userId = userId,
                         personaId = personaId,
                         voice = voice,
-                        gender = gender
+                        gender = gender,
+                        personaName = personaName,
+                        personaDesc = personaDesc
                     )
                 )
                 if (response.isSuccessful && response.body() != null) {

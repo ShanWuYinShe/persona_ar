@@ -66,7 +66,10 @@ data class ChatRequest(
     /** 角色音色；为空时服务端按 gender 选默认男/女声 */
     val voice: String? = null,
     /** male / female；voice 为空时生效 */
-    val gender: String? = null
+    val gender: String? = null,
+    /** 角色名与设定：服务端为不在内置注册表中的角色生成人设提示词 */
+    @SerializedName("persona_name") val personaName: String? = null,
+    @SerializedName("persona_desc") val personaDesc: String? = null
 )
 
 data class VisionInteractRequest(
@@ -75,7 +78,9 @@ data class VisionInteractRequest(
     val message: String = "",
     @SerializedName("image_base64") val imageBase64: String,
     val voice: String? = null,
-    val gender: String? = null
+    val gender: String? = null,
+    @SerializedName("persona_name") val personaName: String? = null,
+    @SerializedName("persona_desc") val personaDesc: String? = null
 )
 
 data class VoiceInteractRequest(
@@ -85,7 +90,9 @@ data class VoiceInteractRequest(
     @SerializedName("audio_format") val audioFormat: String = "wav",
     @SerializedName("text_prompt") val textPrompt: String? = null,
     val voice: String? = null,
-    val gender: String? = null
+    val gender: String? = null,
+    @SerializedName("persona_name") val personaName: String? = null,
+    @SerializedName("persona_desc") val personaDesc: String? = null
 )
 
 data class ChatResponse(
@@ -105,7 +112,9 @@ data class TouchRequest(
     @SerializedName("user_id") val userId: String = "user_default",
     @SerializedName("persona_id") val personaId: String? = null,
     val voice: String? = null,
-    val gender: String? = null
+    val gender: String? = null,
+    @SerializedName("persona_name") val personaName: String? = null,
+    @SerializedName("persona_desc") val personaDesc: String? = null
 )
 
 data class TouchResponse(

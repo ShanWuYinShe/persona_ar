@@ -114,9 +114,22 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
         _uiState.value.activeModel?.id ?: modelManager.activeModel.value.id
 
     /** 当前角色的音色与性别：服务端优先用 voice，缺省时按 gender 选默认男/女声。 */
-    private fun activeVoiceParams(): Pair<String?, String?> {
+    private data class ActivePersonaParams(
+        val voice: String?,
+        val gender: String?,
+        val name: String?,
+        val desc: String?
+    )
+
+    /** 当前角色的音色/性别与人设文案：服务端优先用 voice，没有内置注册表时用 name/desc 生成人设提示词。 */
+    private fun activePersonaParams(): ActivePersonaParams {
         val model = _uiState.value.activeModel ?: modelManager.activeModel.value
-        return model.defaultVoice.takeIf { it.isNotBlank() } to model.gender.takeIf { it.isNotBlank() }
+        return ActivePersonaParams(
+            voice = model.defaultVoice.takeIf { it.isNotBlank() },
+            gender = model.gender.takeIf { it.isNotBlank() },
+            name = model.name.takeIf { it.isNotBlank() },
+            desc = model.description.takeIf { it.isNotBlank() }
+        )
     }
 
     init {
@@ -763,8 +776,15 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
         }
 
         viewModelScope.launch {
-            val (voice, gender) = activeVoiceParams()
-            val result = repository.sendChat(text, personaId = personaId, voice = voice, gender = gender)
+            val p = activePersonaParams()
+            val result = repository.sendChat(
+                text,
+                personaId = personaId,
+                voice = p.voice,
+                gender = p.gender,
+                personaName = p.name,
+                personaDesc = p.desc
+            )
             _uiState.update { it.copy(isLoading = false) }
 
             result.onSuccess { resp ->
@@ -841,14 +861,16 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
                 }
             }
 
-            val (voice, gender) = activeVoiceParams()
+            val p = activePersonaParams()
             val result = repository.sendVisionInteract(
                 base64,
                 prompt,
                 partnerName = partnerName,
                 personaId = personaId,
-                voice = voice,
-                gender = gender
+                voice = p.voice,
+                gender = p.gender,
+                personaName = p.name,
+                personaDesc = p.desc
             )
             result.onSuccess { resp ->
                 val personaMessage = ChatMessage(
@@ -986,12 +1008,14 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
         }
 
         viewModelScope.launch {
-            val (voice, gender) = activeVoiceParams()
+            val p = activePersonaParams()
             val result = repository.sendTouch(
                 part,
                 personaId = activePersonaId(),
-                voice = voice,
-                gender = gender
+                voice = p.voice,
+                gender = p.gender,
+                personaName = p.name,
+                personaDesc = p.desc
             )
             result.onSuccess { resp ->
                 val personaMessage = ChatMessage(
@@ -1161,12 +1185,14 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
             }
             if (wasContinuous) {
                 wsClient.disconnect()
-                val (voice, gender) = activeVoiceParams()
+                val p = activePersonaParams()
                 wsClient.connect(
                     _uiState.value.serverBaseUrl,
                     personaId = modelId,
-                    voice = voice,
-                    gender = gender
+                    voice = p.voice,
+                    gender = p.gender,
+                    personaName = p.name,
+                    personaDesc = p.desc
                 )
             }
             persistCurrentSettings()
@@ -1247,12 +1273,14 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
                     errorMessage = null
                 )
             }
-            val (voice, gender) = activeVoiceParams()
+            val p = activePersonaParams()
             wsClient.connect(
                 _uiState.value.serverBaseUrl,
                 personaId = activePersonaId(),
-                voice = voice,
-                gender = gender
+                voice = p.voice,
+                gender = p.gender,
+                personaName = p.name,
+                personaDesc = p.desc
             )
             voiceRecorder.startListening(isContinuousMode = true)
         } else {
@@ -1674,7 +1702,15 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
         persistCurrentSettings()
         if (serverChanged && _uiState.value.isContinuousActive) {
             wsClient.disconnect()
-            wsClient.connect(normalizedUrl, personaId = activePersonaId())
+            val p = activePersonaParams()
+            wsClient.connect(
+                normalizedUrl,
+                personaId = activePersonaId(),
+                voice = p.voice,
+                gender = p.gender,
+                personaName = p.name,
+                personaDesc = p.desc
+            )
         }
         viewModelScope.launch {
             repository.updateLLMConfig(llmProvider, llmBaseUrl.trim(), llmApiKey, llmModel.trim())
@@ -1711,7 +1747,15 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
         if (changed) {
             if (_uiState.value.isContinuousActive) {
                 wsClient.disconnect()
-                wsClient.connect(normalized)
+                val p = activePersonaParams()
+                wsClient.connect(
+                    normalized,
+                    personaId = activePersonaId(),
+                    voice = p.voice,
+                    gender = p.gender,
+                    personaName = p.name,
+                    personaDesc = p.desc
+                )
             }
             loadInitialStatus()
             loadMemories()
