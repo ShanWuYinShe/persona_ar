@@ -75,7 +75,8 @@ class LocalLlmUrlTest {
         assertTrue(body.contains("\"role\":\"system\""))
         assertTrue(body.contains("\"content\":\"系统提示\""))
         assertTrue(body.contains("\"temperature\":0.8"))
-        assertTrue(body.contains("\"max_tokens\":1024"))
+        // 跟随默认值，避免改常量后测试漂移（推理模型需要更大预算，见 LocalLLMClient 注释）
+        assertTrue(body.contains("\"max_tokens\":${LocalLLMClient.DEFAULT_MAX_TOKENS}"))
     }
 
     @Test
