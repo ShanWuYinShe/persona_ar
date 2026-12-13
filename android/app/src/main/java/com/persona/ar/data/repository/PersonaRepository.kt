@@ -7,7 +7,6 @@ import com.persona.ar.data.model.ChatRequest
 import com.persona.ar.data.model.ChatResponse
 import com.persona.ar.data.model.CreateMemoryRequest
 import com.persona.ar.data.model.EmotionType
-import com.persona.ar.data.model.LLMConfigRequest
 import com.persona.ar.data.model.MemoryItem
 import com.persona.ar.data.model.PersonaModelManifest
 import com.persona.ar.data.model.PersonaStatus
@@ -38,8 +37,7 @@ class PersonaRepository {
     val isServerReachable: StateFlow<Boolean> = _isServerReachable.asStateFlow()
 
     suspend fun probeServerAndEngines(
-        targetUrl: String,
-        llmConfig: LLMConfigRequest? = null
+        targetUrl: String
     ): ServerProbeReport = withContext(Dispatchers.IO) {
         try {
             val service = ApiClient.createTransientService(targetUrl)
@@ -59,23 +57,7 @@ class PersonaRepository {
                 "服务端健康检查: version=${health.version} llmMode=${health.llmMode} " +
                     "ttsProvider=${health.ttsProvider} asrProvider=${health.asrProvider}"
             )
-            var llmOk = true
-            if (llmConfig != null) {
-                val llmResp = runCatching { service.testLLMConnection(llmConfig) }.getOrNull()
-                if (llmResp != null && llmResp.isSuccessful && llmResp.body() != null) {
-                    val body = llmResp.body()!!
-                    Log.w(
-                        "PersonaRepository",
-                        "LLM 连接正常: mode=${body.mode ?: health.llmMode} latencyMs=${body.latencyMs}"
-                    )
-                } else {
-                    llmOk = false
-                    Log.w(
-                        "PersonaRepository",
-                        "LLM 连接异常 (HTTP ${llmResp?.code() ?: 0})"
-                    )
-                }
-            }
+            // LLM 不再经服务端探测：本机 LLM 由客户端直连用户自配接口（见 PersonaViewModel 的本地测试）。
             runCatching {
                 val asrResp = service.testASRConnection()
                 val asrMode = asrResp.body()?.mode
@@ -89,8 +71,8 @@ class PersonaRepository {
             }
 
             ServerProbeReport(
-                isOnline = llmOk,
-                summary = if (llmOk) "已连通" else "暂时连不上，请检查网络或服务地址",
+                isOnline = true,
+                summary = "已连通",
                 llmMode = health.llmMode,
                 ttsProvider = health.ttsProvider
             )
@@ -456,28 +438,6 @@ class PersonaRepository {
         )
     }
 
-    suspend fun updateLLMConfig(
-        provider: String,
-        baseUrl: String,
-        apiKey: String,
-        model: String
-    ): Result<Boolean> = withContext(Dispatchers.IO) {
-        try {
-            val response = ApiClient.service.updateLLMConfig(
-                LLMConfigRequest(
-                    provider = provider,
-                    baseUrl = baseUrl,
-                    apiKey = apiKey,
-                    model = model
-                )
-            )
-            _isServerReachable.value = response.isSuccessful
-            Result.success(response.isSuccessful)
-        } catch (e: Exception) {
-            _isServerReachable.value = false
-            Result.success(false)
-        }
-    }
 
     suspend fun transcribeAudio(
         audioBytes: ByteArray,

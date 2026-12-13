@@ -168,13 +168,6 @@ data class CreateMemoryRequest(
     val importance: Int = 3
 )
 
-data class LLMConfigRequest(
-    val provider: String = "openai",
-    @SerializedName("base_url") val baseUrl: String = "https://api.deepseek.com",
-    @SerializedName("api_key") val apiKey: String = "",
-    val model: String = "deepseek-chat"
-)
-
 data class AsrResponse(
     val text: String,
     val provider: String? = null,

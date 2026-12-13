@@ -21,7 +21,14 @@ import com.persona.ar.character.animation.ActionTiming
 import com.persona.ar.character.loader.PersonaModelManager
 import com.persona.ar.character.skeleton.SkeletonStance
 import com.persona.ar.data.api.ApiClient
+import com.persona.ar.data.api.LocalLLMClient
+import com.persona.ar.data.api.LocalLlmConfig
+import com.persona.ar.data.api.LocalLlmMessage
 import com.persona.ar.data.api.PersonaWebSocketClient
+import com.persona.ar.data.local.LocalChatEngine
+import com.persona.ar.data.local.LocalChatLogic
+import com.persona.ar.data.local.LocalChatReply
+import com.persona.ar.data.local.LocalPersonaProfile
 import com.persona.ar.data.api.SpaceApi
 import com.persona.ar.data.api.SpaceWebSocketClient
 import com.persona.ar.data.api.spaceBodyOrThrow
@@ -47,7 +54,6 @@ import com.persona.ar.data.model.ChatMessage
 import com.persona.ar.data.model.EmotionType
 import com.persona.ar.data.model.MessageSender
 import com.persona.ar.data.model.PersonaModelManifest
-import com.persona.ar.data.model.LLMConfigRequest
 import com.persona.ar.data.model.TouchPart
 import com.persona.ar.ar.SpatialMath3D
 import com.persona.ar.data.model.VoiceMode
@@ -72,6 +78,7 @@ import java.io.ByteArrayOutputStream
 class PersonaViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = PersonaRepository()
+    private val localChatEngine = LocalChatEngine(LocalLLMClient())
     private val audioPlayer = AudioPlayer(application)
     private val voiceRecorder = VoiceRecorder()
     private val universalTracker = UniversalSensorSurfaceTracker(application)
@@ -677,14 +684,7 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
             // 确保服务端切换至本地持久化的当前伙伴
             repository.switchPersona(currentActive.id)
             val currentState = _uiState.value
-            if (currentState.llmProvider != "mock") {
-                repository.updateLLMConfig(
-                    currentState.llmProvider,
-                    currentState.llmBaseUrl,
-                    currentState.llmApiKey,
-                    currentState.llmModel
-                )
-            }
+            // 本机 LLM 配置只存本机，绝不在启动时下发服务端。
             if (currentState.asrProvider != "mock") {
                 repository.updateAsrConfig(
                     currentState.asrProvider,
@@ -758,6 +758,47 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    /**
+     * 本机 LLM 直连（仅文字对话入口）：已配置用户自有 LLM 时直接调用用户填写的接口，全程不经过服务端；
+     * 未配置或网络/解析/空回复失败均返回 null，由调用方回退现有服务端对话链路。
+     * 失败只记一行不含 key 的原因（异常信息来自本机客户端自造，key 从不进入异常与日志）。
+     */
+    private suspend fun tryLocalChat(
+        text: String,
+        historyBeforeSend: List<ChatMessage>
+    ): LocalChatReply? {
+        val state = _uiState.value
+        if (!LocalChatLogic.isLocallyConfigured(state.llmProvider, state.llmBaseUrl, state.llmApiKey, state.llmModel)) {
+            return null
+        }
+        val model = state.activeModel ?: modelManager.activeModel.value
+        val profile = LocalPersonaProfile(name = model.name, description = model.description, tags = model.tags)
+        val history = historyBeforeSend.takeLast(LocalChatLogic.HISTORY_LIMIT).map { message ->
+            LocalLlmMessage(
+                role = if (message.sender == MessageSender.USER) "user" else "assistant",
+                content = message.text
+            )
+        }
+        val config = LocalLlmConfig(baseUrl = state.llmBaseUrl, apiKey = state.llmApiKey, model = state.llmModel)
+        return localChatEngine.chat(profile, history, text, config).fold(
+            onSuccess = { it },
+            onFailure = { error ->
+                android.util.Log.w(
+                    "PersonaViewModel",
+                    "本机大模型直连失败，回退服务端：${sanitizedLocalLlmFailureReason(error, state.llmApiKey)}"
+                )
+                null
+            }
+        )
+    }
+
+    /** 失败原因脱敏：即便异常信息意外含 key 也替换掉，并截断，避免整行日志带入凭据。 */
+    private fun sanitizedLocalLlmFailureReason(error: Throwable, apiKey: String): String {
+        val raw = error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
+        val withoutKey = if (apiKey.isNotBlank()) raw.replace(apiKey, "***") else raw
+        return withoutKey.take(160)
+    }
+
     fun sendMessage(text: String) {
         if (text.isBlank()) return
         val personaId = activePersonaId()
@@ -767,6 +808,7 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
             text = text
         )
 
+        val historyBeforeSend = _uiState.value.messages
         _uiState.update {
             it.copy(
                 messages = it.messages + userMessage,
@@ -776,6 +818,35 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
         }
 
         viewModelScope.launch {
+            // 本机直连优先：已配置用户自有 LLM 时直接用其接口回复，全程不请求服务端；失败回退服务端。
+            val localReply = tryLocalChat(text, historyBeforeSend)
+            if (localReply != null) {
+                val actionStartNanos = System.nanoTime()
+                val personaMessage = ChatMessage(
+                    sender = MessageSender.PERSONA,
+                    text = localReply.text,
+                    emotion = localReply.emotion
+                )
+                _uiState.update { current ->
+                    current.copy(
+                        isLoading = false,
+                        messages = current.messages + personaMessage,
+                        visualState = current.visualState.copy(
+                            emotion = localReply.emotion,
+                            action = localReply.action,
+                            actionStartedAtNanos = actionStartNanos,
+                            expression = localReply.expression
+                        ),
+                        personaStatus = current.personaStatus?.let { status ->
+                            status.copy(affinity = status.affinity + 2)
+                        }
+                    )
+                }
+                audioPlayer.speakTextFallback(localReply.text, localReply.emotion.name)
+                scheduleActionReset(localReply.action, actionStartNanos)
+                addBondExp(2)
+                return@launch
+            }
             val p = activePersonaParams()
             val result = repository.sendChat(
                 text,
@@ -1713,7 +1784,7 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
             )
         }
         viewModelScope.launch {
-            repository.updateLLMConfig(llmProvider, llmBaseUrl.trim(), llmApiKey, llmModel.trim())
+            // 本机 LLM 配置只存本机 SharedPreferences（上文 persistCurrentSettings 已落盘），绝不下发服务端。
             repository.updateAsrConfig(asrProvider, asrBaseUrl.trim(), asrApiKey, asrModel.trim(), asrLanguage)
             if (serverChanged) {
                 val active = modelManager.activeModel.value
@@ -1778,20 +1849,26 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
             )
         }
         viewModelScope.launch {
-            val report = repository.probeServerAndEngines(
-                targetUrl = normalized,
-                llmConfig = LLMConfigRequest(
-                    provider = llmProvider,
-                    baseUrl = llmBaseUrl,
-                    apiKey = llmApiKey,
-                    model = llmModel
+            // 服务端只探活情感中枢本身；LLM 改为本机直连最小探测，key 绝不发给服务端。
+            val report = repository.probeServerAndEngines(targetUrl = normalized)
+            val localStatus = if (
+                LocalChatLogic.isLocallyConfigured(llmProvider, llmBaseUrl, llmApiKey, llmModel)
+            ) {
+                val config = LocalLlmConfig(baseUrl = llmBaseUrl, apiKey = llmApiKey, model = llmModel)
+                localChatEngine.testConnection(config).fold(
+                    onSuccess = { "本机大模型直连可用（仅本机直连，未上传服务端）" },
+                    onFailure = { error ->
+                        "本机大模型直连失败：${sanitizedLocalLlmFailureReason(error, llmApiKey)}（未上传服务端）"
+                    }
                 )
-            )
+            } else {
+                "系统内置模式（未配置本机大模型）"
+            }
             _uiState.update {
                 it.copy(
                     isServerProbing = false,
                     serverProbeOk = report.isOnline,
-                    serverProbeStatus = report.summary
+                    serverProbeStatus = "服务端：${report.summary}；$localStatus"
                 )
             }
         }
@@ -1806,10 +1883,8 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
                 llmModel = model
             )
         }
+        // 本机 LLM 配置只更新本机 SharedPreferences，不再同步到服务端。
         persistCurrentSettings()
-        viewModelScope.launch {
-            repository.updateLLMConfig(provider, baseUrl, apiKey, model)
-        }
     }
 
     fun updateAsrConfig(provider: String, baseUrl: String, apiKey: String, model: String, language: String = "zh") {
