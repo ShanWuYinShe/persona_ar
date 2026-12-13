@@ -62,7 +62,7 @@
 
 ## 设备选择与走查证据（真机优先）
 - 测试/走查 Android 客户端前先枚举设备：`adb` 不在本机 PATH，先 `export ANDROID_HOME=$HOME/Library/Android/sdk`，用 `$ANDROID_HOME/platform-tools/adb devices -l` 枚举，状态为 `device` 的设备才可用；有符合条件的真机时一律用真机，只有没有合格真机才用模拟器，并记录原因。完整判定流程（连接状态、版本/ABI、形态能力、数据安全）见用户级 skill `android-emulator-debug`，本节只写 persona_ar 专属判据。
-- Android 模拟器已迁 Windows 原生：模拟器操作（启动、安装、截图、logcat）用 `win-adb`（自动维护到 Windows adb 的隧道），不要用 Mac 的 `adb` 连模拟器。
+- Android 模拟器执行端以用户级 `android-emulator-debug`/`local-environment` 的现行口径为准（本机当前为 Windows 原生 AVD + `win-adb`）；不要用 Mac 的 `adb` 连模拟器，除非执行端已迁回本机。
 - persona_ar 专属判据：可安装机型要求 `minSdk 26`（见 `android/app/build.gradle.kts`），ABI 需与打包产物匹配；ARCore 为可选能力（`android.hardware.camera.ar` 声明 `required="false"`、`com.google.ar.core` 为 `optional`），无 ARCore / 无 GMS 设备自动使用基于 IMU 与稀疏光流的 6DoF `UniversalSensorSurfaceTracker`。因此「ARCore 物理平面检测 / 空间锚定」的验收必须在支持 ARCore 的真机上：`$ANDROID_HOME/platform-tools/adb -s <serial> shell pm list features | grep android.hardware.camera.ar` 有输出，且应用内 `ArCoreApk.checkAvailability()` 返回支持；`$ANDROID_HOME/platform-tools/adb -s <serial> logcat` 出现 `ARSessionManager` 的 Universal Sensor 日志即说明走的是通用视觉-惯性路径。Filament 3D 渲染与光影融合、6DoF 拖拽定位、动作表情与语音交互可在普通真机验证。
 - 走查记录与 PR 证据必须写明设备型号 + 系统版本 + serial（模拟器写 AVD/实例名），启动/安装/截图等命令固定带 `-s <serial>`；模拟器与降级路径的结论不得当作 ARCore 真机结论。
 - **走查前后必须复位设备**：改系统设置前先记录原值（如 `adb shell settings get system screen_brightness`），结束时把亮度调回、`am force-stop` 停掉被测 App、`input keyevent 223` 熄屏，并恢复无线/飞行模式等原有开关；**不要保留高亮屏与相机预览常驻**——实测 60% 电量在最大亮度 + AR 预览下约 5 小时会被耗尽，会导致后续验证被迫中断。
