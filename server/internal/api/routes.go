@@ -80,6 +80,7 @@ func RegisterRoutes(r *gin.Engine) {
 	authLimiter.label = "认证限流"
 	RegisterAuthRoutes(apiV1, authLimiter)
 	RegisterAdminRoutes(apiV1)
+	RegisterPayRoutes(apiV1, newPayService())
 
 	// 注册商城工坊、大模型配置、语音识别 (ASR) 与全双工 WebSocket
 	RegisterStoreRoutes(apiV1)

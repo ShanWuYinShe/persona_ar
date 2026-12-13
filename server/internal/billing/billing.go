@@ -18,11 +18,12 @@ import (
 )
 
 const (
-	LedgerLLMCharge   = "llm_charge"
-	LedgerSignupBonus = "signup_bonus"
-	LedgerRedeem      = "redeem"
-	LedgerTopup       = "topup"
-	LedgerAdminAdjust = "admin_adjust"
+	LedgerLLMCharge       = "llm_charge"
+	LedgerSignupBonus     = "signup_bonus"
+	LedgerRedeem          = "redeem"
+	LedgerTopup           = "topup"
+	LedgerAdminAdjust     = "admin_adjust"
+	LedgerPaymentRecharge = "payment_recharge"
 )
 
 var (

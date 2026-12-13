@@ -71,6 +71,25 @@ type Config struct {
 	BillingDir string
 	// VisionEstTokensPerImage 视觉请求预授权时每张图片估算的输入 token 数。
 	VisionEstTokensPerImage int
+
+	// ===== 支付渠道（微信 H5 / 支付宝手机网站 / Mock）===== 未配置的渠道 enabled=false，仅 Mock 联调开关独立。
+	WechatPayAppID                 string
+	WechatPayMchID                 string
+	WechatPaySerialNo              string
+	WechatPayPrivateKeyPath        string
+	WechatPayAPIv3Key              string
+	WechatPayPlatformPublicKeyPath string
+	WechatPayPlatformPublicKey     string // 平台公钥 PEM 明文（与 _PATH 二选一，PATH 优先）
+	WechatPayNotifyURL             string
+	WechatPayAPIBase               string
+	AlipayAppID                    string
+	AlipayPrivateKeyPath           string
+	AlipayPublicKeyPath            string
+	AlipayNotifyURL                string
+	AlipayGateway                  string
+	AlipayReturnURL                string
+	PayMockEnabled                 bool
+	PayOrderTTLSeconds             int
 }
 
 var Settings *Config
@@ -102,6 +121,23 @@ func LoadConfig() *Config {
 	adminToken := getEnv("ADMIN_TOKEN", "")
 	billingDir := getEnv("BILLING_DIR", "")
 	visionEstTokensPerImage := getEnvInt("VISION_EST_TOKENS_PER_IMAGE", 1500)
+	wechatPayAppID := getEnv("WECHAT_PAY_APP_ID", "")
+	wechatPayMchID := getEnv("WECHAT_PAY_MCH_ID", "")
+	wechatPaySerialNo := getEnv("WECHAT_PAY_SERIAL_NO", "")
+	wechatPayPrivateKeyPath := getEnv("WECHAT_PAY_PRIVATE_KEY_PATH", "")
+	wechatPayAPIv3Key := getEnv("WECHAT_PAY_API_V3_KEY", "")
+	wechatPayPlatformPublicKeyPath := getEnv("WECHAT_PAY_PLATFORM_PUBLIC_KEY_PATH", "")
+	wechatPayPlatformPublicKey := getEnv("WECHAT_PLATFORM_PUBLIC_KEY", "")
+	wechatPayNotifyURL := getEnv("WECHAT_PAY_NOTIFY_URL", "")
+	wechatPayAPIBase := getEnv("WECHAT_PAY_API_BASE", "https://api.mch.weixin.qq.com")
+	alipayAppID := getEnv("ALIPAY_APP_ID", "")
+	alipayPrivateKeyPath := getEnv("ALIPAY_PRIVATE_KEY_PATH", "")
+	alipayPublicKeyPath := getEnv("ALIPAY_PUBLIC_KEY_PATH", "")
+	alipayNotifyURL := getEnv("ALIPAY_NOTIFY_URL", "")
+	alipayGateway := getEnv("ALIPAY_GATEWAY", "https://openapi.alipay.com/gateway.do")
+	alipayReturnURL := getEnv("ALIPAY_RETURN_URL", "")
+	payMockEnabled := getEnvBool("PAY_MOCK_ENABLED", false)
+	payOrderTTLSeconds := getEnvInt("PAY_ORDER_TTL_SECONDS", 900)
 	ttsEnabled := getEnvBool("TTS_ENABLED", true)
 	ttsVoice := getEnv("TTS_VOICE", "zh-CN-XiaoyiNeural")
 	ttsVoiceMale := getEnv("TTS_VOICE_MALE", "zh-CN-YunxiNeural")
@@ -115,28 +151,45 @@ func LoadConfig() *Config {
 	ttsOpenAIVoice := getEnv("TTS_OPENAI_VOICE", "alloy")
 
 	return &Config{
-		Host:                    host,
-		Port:                    port,
-		LLMProvider:             llmProvider,
-		LLMAPIKey:               llmAPIKey,
-		LLMBaseURL:              llmBaseURL,
-		LLMModel:                llmModel,
-		LLMMaxTokens:            llmMaxTokens,
-		LLMTimeoutSeconds:       llmTimeoutSeconds,
-		AllowClientLLMConfig:    allowClientLLMConfig,
-		MaxRequestBytes:         maxRequestBytes,
-		MaxMessageRunes:         maxMessageRunes,
-		ChatRateLimitPerMinute:  chatRateLimitPerMinute,
-		ChatRateLimitBurst:      chatRateLimitBurst,
-		LLMDailyCallsPerUser:    llmDailyCallsPerUser,
-		LLMDailyCallsGlobal:     llmDailyCallsGlobal,
-		SignupBonusFen:          signupBonusFen,
-		LLMPriceInputFenPer1K:   llmPriceInputFenPer1K,
-		LLMPriceOutputFenPer1K:  llmPriceOutputFenPer1K,
-		AuthSecret:              authSecret,
-		AdminToken:              adminToken,
-		BillingDir:              billingDir,
-		VisionEstTokensPerImage: visionEstTokensPerImage,
+		Host:                           host,
+		Port:                           port,
+		LLMProvider:                    llmProvider,
+		LLMAPIKey:                      llmAPIKey,
+		LLMBaseURL:                     llmBaseURL,
+		LLMModel:                       llmModel,
+		LLMMaxTokens:                   llmMaxTokens,
+		LLMTimeoutSeconds:              llmTimeoutSeconds,
+		AllowClientLLMConfig:           allowClientLLMConfig,
+		MaxRequestBytes:                maxRequestBytes,
+		MaxMessageRunes:                maxMessageRunes,
+		ChatRateLimitPerMinute:         chatRateLimitPerMinute,
+		ChatRateLimitBurst:             chatRateLimitBurst,
+		LLMDailyCallsPerUser:           llmDailyCallsPerUser,
+		LLMDailyCallsGlobal:            llmDailyCallsGlobal,
+		SignupBonusFen:                 signupBonusFen,
+		LLMPriceInputFenPer1K:          llmPriceInputFenPer1K,
+		LLMPriceOutputFenPer1K:         llmPriceOutputFenPer1K,
+		AuthSecret:                     authSecret,
+		AdminToken:                     adminToken,
+		BillingDir:                     billingDir,
+		VisionEstTokensPerImage:        visionEstTokensPerImage,
+		WechatPayAppID:                 wechatPayAppID,
+		WechatPayMchID:                 wechatPayMchID,
+		WechatPaySerialNo:              wechatPaySerialNo,
+		WechatPayPrivateKeyPath:        wechatPayPrivateKeyPath,
+		WechatPayAPIv3Key:              wechatPayAPIv3Key,
+		WechatPayPlatformPublicKeyPath: wechatPayPlatformPublicKeyPath,
+		WechatPayPlatformPublicKey:     wechatPayPlatformPublicKey,
+		WechatPayNotifyURL:             wechatPayNotifyURL,
+		WechatPayAPIBase:               wechatPayAPIBase,
+		AlipayAppID:                    alipayAppID,
+		AlipayPrivateKeyPath:           alipayPrivateKeyPath,
+		AlipayPublicKeyPath:            alipayPublicKeyPath,
+		AlipayNotifyURL:                alipayNotifyURL,
+		AlipayGateway:                  alipayGateway,
+		AlipayReturnURL:                alipayReturnURL,
+		PayMockEnabled:                 payMockEnabled,
+		PayOrderTTLSeconds:             payOrderTTLSeconds,
 
 		TTSProvider:    ttsProvider,
 		TTSProxy:       ttsProxy,
