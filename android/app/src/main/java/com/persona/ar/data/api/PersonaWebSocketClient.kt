@@ -36,7 +36,8 @@ class PersonaWebSocketClient {
     var onStreamChunk: ((String) -> Unit)? = null
     var onResponseComplete: ((text: String, emotion: EmotionType, action: ActionType, expr: String, audioBase64: String?, affinity: Int, mood: String) -> Unit)? = null
     var onError: ((String) -> Unit)? = null
-    var onDisconnected: ((String) -> Unit)? = null
+    var onDisconnected: ((code: Int, reason: String) -> Unit)? = null
+    var onBalanceFen: ((Long) -> Unit)? = null
 
     fun connect(
         baseUrl: String = ApiClient.baseUrl,
@@ -70,8 +71,9 @@ class PersonaWebSocketClient {
             val encodedDesc = runCatching { URLEncoder.encode(it, "UTF-8") }.getOrDefault(it)
             "&persona_desc=$encodedDesc"
         } ?: ""
-        val wsUrl = normalized.replace("http://", "ws://").replace("https://", "wss://")
+        val wsPathUrl = normalized.replace("http://", "ws://").replace("https://", "wss://")
             .removeSuffix("/") + "/api/v1/ws/continuous?user_id=$encodedUser$personaQuery$voiceQuery$genderQuery$nameQuery$descQuery"
+        val wsUrl = AuthSupport.withTokenQuery(wsPathUrl, ApiClient.authToken)
 
         isConnecting = true
         val request = Request.Builder().url(wsUrl).build()
@@ -81,7 +83,7 @@ class PersonaWebSocketClient {
                 if (this@PersonaWebSocketClient.webSocket !== webSocket) return
                 isConnecting = false
                 isConnected = true
-                Log.d("PersonaWS", "WebSocket connected: $wsUrl")
+                Log.d("PersonaWS", "WebSocket connected: $wsPathUrl")
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
@@ -126,6 +128,9 @@ class PersonaWebSocketClient {
                             val affinity = obj.optInt("current_affinity", 0)
                             val mood = obj.optString("mood", "陪伴中")
 
+                            if (obj.has("balance_fen") && !obj.isNull("balance_fen")) {
+                                onBalanceFen?.invoke(obj.optLong("balance_fen"))
+                            }
                             val emotion = try { EmotionType.valueOf(emotionStr) } catch (e: Exception) { EmotionType.NEUTRAL }
                             val action = try { ActionType.valueOf(actionStr) } catch (e: Exception) { ActionType.IDLE }
 
@@ -143,7 +148,12 @@ class PersonaWebSocketClient {
                 isConnected = false
                 this@PersonaWebSocketClient.webSocket = null
                 Log.w("PersonaWS", "WebSocket failure: ${t.message}")
-                onError?.invoke(t.message ?: "Network error")
+                val httpCode = response?.code
+                if (httpCode == 401 || httpCode == 402) {
+                    onError?.invoke("HTTP $httpCode")
+                } else {
+                    onError?.invoke(t.message ?: "Network error")
+                }
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
@@ -151,8 +161,8 @@ class PersonaWebSocketClient {
                 isConnecting = false
                 isConnected = false
                 this@PersonaWebSocketClient.webSocket = null
-                Log.d("PersonaWS", "WebSocket closed: $reason")
-                onDisconnected?.invoke(reason.ifBlank { "连接已断开 ($code)" })
+                Log.d("PersonaWS", "WebSocket closed: code=$code $reason")
+                onDisconnected?.invoke(code, reason.ifBlank { "连接已断开 ($code)" })
             }
         })
         webSocket = createdSocket

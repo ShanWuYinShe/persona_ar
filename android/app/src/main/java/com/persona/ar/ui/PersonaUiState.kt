@@ -80,8 +80,19 @@ data class PersonaUiState(
     val floatingTouchFx: List<FloatingTouchFxItem> = emptyList(),
     // 共享物理空间（附近的其他替身、两点评分校准与互动）
     val spaceState: SpaceUiState = SpaceUiState(),
-    val errorMessage: String? = null
-)
+    val errorMessage: String? = null,
+    // 账号与余额（服务端计费闸门）：token 非空即已登录；余额为服务端返回的分，本地仅展示缓存
+    val authToken: String = "",
+    val authUsername: String = "",
+    val balanceFen: Long = 0L,
+    val authTodayCalls: Long = 0L,
+    val authTodayCostFen: Long = 0L,
+    val isAuthLoading: Boolean = false,
+    val authMessage: String? = null
+) {
+    val isLoggedIn: Boolean
+        get() = authToken.isNotBlank()
+}
 
 data class FloatingTouchFxItem(
     val id: Long = System.currentTimeMillis(),

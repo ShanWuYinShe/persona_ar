@@ -79,6 +79,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         refreshPermissions()
+        viewModel.refreshAuthMe()
     }
 
     private fun refreshPermissions() {

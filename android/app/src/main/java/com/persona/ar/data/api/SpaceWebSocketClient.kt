@@ -72,8 +72,9 @@ class SpaceWebSocketClient {
         val encodedRoom = encode(roomId)
         val encodedParticipant = encode(participantId)
         val wsBase = normalized.replace("http://", "ws://").replace("https://", "wss://")
-        val wsUrl = wsBase.removeSuffix("/") +
+        val wsPathUrl = wsBase.removeSuffix("/") +
             "/api/v1/space/ws?room_id=$encodedRoom&participant_id=$encodedParticipant"
+        val wsUrl = AuthSupport.withTokenQuery(wsPathUrl, ApiClient.authToken)
 
         connecting = true
         val request = try {
@@ -90,7 +91,7 @@ class SpaceWebSocketClient {
                 if (this@SpaceWebSocketClient.webSocket !== webSocket) return
                 connecting = false
                 connected = true
-                Log.d(TAG, "共享空间 WebSocket 已连接: $wsUrl")
+                Log.d(TAG, "共享空间 WebSocket 已连接: $wsPathUrl")
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
@@ -157,7 +158,10 @@ class SpaceWebSocketClient {
                 connected = false
                 this@SpaceWebSocketClient.webSocket = null
                 Log.w(TAG, "共享空间 WebSocket 连接失败: ${t.message}")
-                onError?.invoke(t.message ?: "共享空间连接失败")
+                val httpCode = response?.code
+                if (httpCode == 401) onError?.invoke("登录状态已失效，请重新登录后进入共享空间")
+                else if (httpCode == 402) onError?.invoke("服务端大模型余额不足，请充值或在设置中配置本机大模型")
+                else onError?.invoke(t.message ?: "共享空间连接失败")
                 this@SpaceWebSocketClient.onClosed?.invoke()
             }
 
@@ -167,6 +171,8 @@ class SpaceWebSocketClient {
                 connected = false
                 this@SpaceWebSocketClient.webSocket = null
                 Log.d(TAG, "共享空间 WebSocket 已关闭: $code $reason")
+                if (code == 4401) onError?.invoke("登录状态已失效，请重新登录后进入共享空间")
+                else if (code == 4402) onError?.invoke("服务端大模型余额不足，请充值或在设置中配置本机大模型")
                 this@SpaceWebSocketClient.onClosed?.invoke()
             }
         })

@@ -1,6 +1,7 @@
 package com.persona.ar.data.api
 
 import com.persona.ar.data.preferences.PersonaSettingsCodec
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
@@ -17,11 +18,20 @@ object ApiClient {
             rebuildRetrofit(formatted)
         }
 
+    // 登录令牌（JWT）：设置快照恢复/登录成功时写入，退出时清空；拦截器每次请求实时读取，变化无需重建 Retrofit。本机 LLM 直连不走此客户端。
+    @Volatile
+    var authToken: String = ""
+
+    internal val authInterceptor = Interceptor { chain ->
+        chain.proceed(AuthSupport.applyBearer(chain.request(), authToken))
+    }
+
     private val loggingInterceptor = HttpLoggingInterceptor().apply {
         level = HttpLoggingInterceptor.Level.BASIC
     }
 
     private val okHttpClient = OkHttpClient.Builder()
+        .addInterceptor(authInterceptor)
         .addInterceptor(loggingInterceptor)
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
