@@ -37,3 +37,23 @@ func TestLoadConfigGuardDefaults(t *testing.T) {
 		t.Errorf("非法值应回退默认: allow=%v bytes=%d runes=%d perMinute=%d", cfg.AllowClientLLMConfig, cfg.MaxRequestBytes, cfg.MaxMessageRunes, cfg.ChatRateLimitPerMinute)
 	}
 }
+
+// TestLoadConfigPayDefaults 验证支付渠道 env 的默认值与非法回退（Mock 默认关、TTL 默认 900 秒、网关默认官方地址）。
+func TestLoadConfigPayDefaults(t *testing.T) {
+	for _, key := range []string{"PAY_MOCK_ENABLED", "PAY_ORDER_TTL_SECONDS", "WECHAT_PAY_API_BASE", "ALIPAY_GATEWAY"} {
+		t.Setenv(key, "")
+	}
+	cfg := LoadConfig()
+	if cfg.PayMockEnabled || cfg.PayOrderTTLSeconds != 900 {
+		t.Errorf("支付默认应为 Mock 关、TTL 900，实际 mock=%v ttl=%d", cfg.PayMockEnabled, cfg.PayOrderTTLSeconds)
+	}
+	if cfg.WechatPayAPIBase != "https://api.mch.weixin.qq.com" || cfg.AlipayGateway != "https://openapi.alipay.com/gateway.do" {
+		t.Errorf("渠道网关默认不符：wechat=%s alipay=%s", cfg.WechatPayAPIBase, cfg.AlipayGateway)
+	}
+	t.Setenv("PAY_ORDER_TTL_SECONDS", "abc")
+	t.Setenv("PAY_MOCK_ENABLED", "notabool")
+	cfg = LoadConfig()
+	if cfg.PayMockEnabled || cfg.PayOrderTTLSeconds != 900 {
+		t.Errorf("非法支付 env 应回退默认，实际 mock=%v ttl=%d", cfg.PayMockEnabled, cfg.PayOrderTTLSeconds)
+	}
+}

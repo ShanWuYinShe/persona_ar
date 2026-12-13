@@ -64,6 +64,23 @@ services:
       - ADMIN_TOKEN=${ADMIN_TOKEN:-}
       - BILLING_DIR=${BILLING_DIR:-data/billing}
       - VISION_EST_TOKENS_PER_IMAGE=${VISION_EST_TOKENS_PER_IMAGE:-1500}
+      # ===== 支付渠道（微信 H5 / 支付宝手机网站 / Mock）：密钥只从文件路径读取，挂载 deploy/secrets 只读目录，建议生产填真实密钥文件 chmod 600 =====
+      - WECHAT_PAY_APP_ID=${WECHAT_PAY_APP_ID:-}
+      - WECHAT_PAY_MCH_ID=${WECHAT_PAY_MCH_ID:-}
+      - WECHAT_PAY_SERIAL_NO=${WECHAT_PAY_SERIAL_NO:-}
+      - WECHAT_PAY_PRIVATE_KEY_PATH=${WECHAT_PAY_PRIVATE_KEY_PATH:-/run/secrets/wechat_private_key.pem}
+      - WECHAT_PAY_API_V3_KEY=${WECHAT_PAY_API_V3_KEY:-}
+      - WECHAT_PAY_PLATFORM_PUBLIC_KEY_PATH=${WECHAT_PAY_PLATFORM_PUBLIC_KEY_PATH:-/run/secrets/wechat_platform_public_key.pem}
+      - WECHAT_PAY_NOTIFY_URL=${WECHAT_PAY_NOTIFY_URL:-}
+      - WECHAT_PAY_API_BASE=${WECHAT_PAY_API_BASE:-https://api.mch.weixin.qq.com}
+      - ALIPAY_APP_ID=${ALIPAY_APP_ID:-}
+      - ALIPAY_PRIVATE_KEY_PATH=${ALIPAY_PRIVATE_KEY_PATH:-/run/secrets/alipay_private_key.pem}
+      - ALIPAY_PUBLIC_KEY_PATH=${ALIPAY_PUBLIC_KEY_PATH:-/run/secrets/alipay_public_key.pem}
+      - ALIPAY_NOTIFY_URL=${ALIPAY_NOTIFY_URL:-}
+      - ALIPAY_GATEWAY=${ALIPAY_GATEWAY:-https://openapi.alipay.com/gateway.do}
+      - ALIPAY_RETURN_URL=${ALIPAY_RETURN_URL:-}
+      - PAY_MOCK_ENABLED=${PAY_MOCK_ENABLED:-false}
+      - PAY_ORDER_TTL_SECONDS=${PAY_ORDER_TTL_SECONDS:-900}
       # 语音识别
       - ASR_PROVIDER=${ASR_PROVIDER:-auto}
       - ASR_API_KEY=${ASR_API_KEY:-}
@@ -85,6 +102,7 @@ services:
       - TTS_OPENAI_VOICE=${TTS_OPENAI_VOICE:-alloy}
     volumes:
       - ./data:/app/data
+      - ./secrets:/run/secrets:ro
     networks:
       - edge
     healthcheck:

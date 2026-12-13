@@ -247,6 +247,22 @@ func (s *Store) Redeem(accountID, code string) (int64, error) {
 	return acc.BalanceFen, nil
 }
 
+// CreditByAccountID 按账号 ID 入账一笔指定类型流水（支付回调入账用），返回新余额。
+func (s *Store) CreditByAccountID(accountID string, amountFen int64, ledgerType, note string) (int64, error) {
+	if amountFen <= 0 {
+		return 0, ErrInvalidAmount
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	acc, ok := s.accounts[accountID]
+	if !ok {
+		return 0, ErrUserNotFound
+	}
+	s.applyDeltaLocked(acc, amountFen, LedgerEntry{Type: ledgerType, Note: note})
+	s.saveAccountsLocked()
+	return acc.BalanceFen, nil
+}
+
 // SettleLLMCharge 按真实 token 用量结算一次外部 LLM 调用：费用向上取整、最低 1 分；余额不足时只扣到 0，差额记 overdraft_fen 并 warn。
 func (s *Store) SettleLLMCharge(accountID, requestID, model string, promptTokens, completionTokens int) (chargedFen, balanceAfter, overdraftFen int64, err error) {
 	cost := CostFen(promptTokens, completionTokens)
