@@ -81,6 +81,7 @@ type Config struct {
 	WechatPayPlatformPublicKeyPath string
 	WechatPayPlatformPublicKey     string // 平台公钥 PEM 明文（与 _PATH 二选一，PATH 优先）
 	WechatPayNotifyURL             string
+	WechatPayRefundNotifyURL       string
 	WechatPayAPIBase               string
 	AlipayAppID                    string
 	AlipayPrivateKeyPath           string
@@ -88,6 +89,7 @@ type Config struct {
 	AlipayNotifyURL                string
 	AlipayGateway                  string
 	AlipayReturnURL                string
+	AlipayRefundNotifyURL          string
 	PayMockEnabled                 bool
 	PayOrderTTLSeconds             int
 	// InviteBonusFen 邀请人返利（分）；InviteWelcomeFen 被邀请人见面礼（分）；CheckinBonusFen 每日签到奖励（分）。
@@ -133,6 +135,7 @@ func LoadConfig() *Config {
 	wechatPayPlatformPublicKeyPath := getEnv("WECHAT_PAY_PLATFORM_PUBLIC_KEY_PATH", "")
 	wechatPayPlatformPublicKey := getEnv("WECHAT_PLATFORM_PUBLIC_KEY", "")
 	wechatPayNotifyURL := getEnv("WECHAT_PAY_NOTIFY_URL", "")
+	wechatPayRefundNotifyURL := getEnv("WECHAT_PAY_REFUND_NOTIFY_URL", "")
 	wechatPayAPIBase := getEnv("WECHAT_PAY_API_BASE", "https://api.mch.weixin.qq.com")
 	alipayAppID := getEnv("ALIPAY_APP_ID", "")
 	alipayPrivateKeyPath := getEnv("ALIPAY_PRIVATE_KEY_PATH", "")
@@ -140,6 +143,7 @@ func LoadConfig() *Config {
 	alipayNotifyURL := getEnv("ALIPAY_NOTIFY_URL", "")
 	alipayGateway := getEnv("ALIPAY_GATEWAY", "https://openapi.alipay.com/gateway.do")
 	alipayReturnURL := getEnv("ALIPAY_RETURN_URL", "")
+	alipayRefundNotifyURL := getEnv("ALIPAY_REFUND_NOTIFY_URL", "")
 	payMockEnabled := getEnvBool("PAY_MOCK_ENABLED", false)
 	payOrderTTLSeconds := getEnvInt("PAY_ORDER_TTL_SECONDS", 900)
 	inviteBonusFen := getEnvInt("INVITE_BONUS_FEN", 100)
@@ -188,6 +192,7 @@ func LoadConfig() *Config {
 		WechatPayPlatformPublicKeyPath: wechatPayPlatformPublicKeyPath,
 		WechatPayPlatformPublicKey:     wechatPayPlatformPublicKey,
 		WechatPayNotifyURL:             wechatPayNotifyURL,
+		WechatPayRefundNotifyURL:       wechatPayRefundNotifyURL,
 		WechatPayAPIBase:               wechatPayAPIBase,
 		AlipayAppID:                    alipayAppID,
 		AlipayPrivateKeyPath:           alipayPrivateKeyPath,
@@ -195,6 +200,7 @@ func LoadConfig() *Config {
 		AlipayNotifyURL:                alipayNotifyURL,
 		AlipayGateway:                  alipayGateway,
 		AlipayReturnURL:                alipayReturnURL,
+		AlipayRefundNotifyURL:          alipayRefundNotifyURL,
 		PayMockEnabled:                 payMockEnabled,
 		PayOrderTTLSeconds:             payOrderTTLSeconds,
 		InviteBonusFen:                 inviteBonusFen,

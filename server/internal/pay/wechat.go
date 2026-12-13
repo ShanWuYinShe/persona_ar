@@ -28,6 +28,7 @@ type WechatConfig struct {
 	PlatformPublicKeyPath string
 	PlatformPublicKeyPEM  string
 	NotifyURL             string
+	RefundNotifyURL       string
 	APIBase               string
 }
 
