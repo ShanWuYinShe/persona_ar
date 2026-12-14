@@ -184,6 +184,40 @@ class BillingLedgerTest {
         assertEquals(0, sanitized.checkinStreak)
     }
 
+    @Test
+    fun membershipLedgerTypesAndAmounts() {
+        assertEquals("会员开通", BillingLedgerPolicy.typeLabel("membership_purchase"))
+        assertEquals("会员赠送", BillingLedgerPolicy.typeLabel("admin_membership"))
+
+        val purchase = LedgerEntry(type = "membership_purchase", deltaFen = -1000, note = "vip30:30")
+        assertFalse(BillingLedgerPolicy.isIncome(purchase))
+        assertEquals("-¥10.00", BillingLedgerPolicy.amountText(purchase))
+
+        val grant = LedgerEntry(type = "admin_membership", deltaFen = 0, note = "admin_grant:30d")
+        assertFalse(BillingLedgerPolicy.isIncome(grant))
+        assertEquals("¥0.00", BillingLedgerPolicy.amountText(grant))
+    }
+
+    @Test
+    fun membershipModelsParseWithDefaults() {
+        val gson = Gson()
+        val resp = gson.fromJson(
+            """{"membership":{"active":true,"plan":"vip30","expires_at":"2027-01-13T12:00:00+08:00","discount_percent":50},
+               "plans":[{"id":"vip30","label":"会员月卡","days":30,"price_fen":1000,"benefits":["外部 LLM 调用按会员价计费"]}]}""",
+            com.persona.ar.data.model.MembershipResponse::class.java
+        )
+        assertTrue(resp.membership?.active == true)
+        assertEquals("vip30", resp.membership?.plan)
+        assertEquals(50, resp.membership?.discountPercent)
+        assertEquals(1, resp.plans.size)
+        assertEquals(1000L, resp.plans[0].priceFen)
+
+        // 旧服务端不返回 membership 时不崩溃、按未开通处理
+        val legacy = gson.fromJson("""{"account":{"id":"a","username":"u","balance_fen":1}}""", com.persona.ar.data.model.AuthMeResponse::class.java)
+        assertNull(legacy.membership)
+        assertFalse(legacy.membership?.active ?: false)
+    }
+
     private fun entry(ts: String, deltaFen: Long = 0L, balanceAfter: Long = 0L) = LedgerEntry(
         ts = ts, type = "llm_charge", deltaFen = deltaFen, balanceAfter = balanceAfter
     )

@@ -17,6 +17,9 @@ import com.persona.ar.data.model.CreatePayOrderResponse
 import com.persona.ar.data.model.ChangePasswordRequest
 import com.persona.ar.data.model.CheckinResponse
 import com.persona.ar.data.model.LedgerResponse
+import com.persona.ar.data.model.MembershipPurchaseRequest
+import com.persona.ar.data.model.MembershipPurchaseResponse
+import com.persona.ar.data.model.MembershipResponse
 import com.persona.ar.data.model.LogoutResponse
 import com.persona.ar.data.model.PayOrderResponse
 import com.persona.ar.data.model.PayProvidersResponse
@@ -68,6 +71,16 @@ interface PersonaApiService {
     /** 每日签到：成功返回奖励与新余额；今日已签返回 409 already_checked_in。 */
     @POST("api/v1/auth/checkin")
     suspend fun checkin(): Response<CheckinResponse>
+
+    /** 会员状态与可购套餐。 */
+    @GET("api/v1/membership")
+    suspend fun membership(): Response<MembershipResponse>
+
+    /** 余额购买/续费会员；余额不足返回 402 insufficient_balance。 */
+    @POST("api/v1/membership/purchase")
+    suspend fun purchaseMembership(
+        @Body request: MembershipPurchaseRequest
+    ): Response<MembershipPurchaseResponse>
 
     /** 本人账单流水：倒序、before 游标翻页、type=all 表示全部类型。 */
     @GET("api/v1/billing/ledger")

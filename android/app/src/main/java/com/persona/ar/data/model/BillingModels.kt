@@ -45,7 +45,8 @@ fun formatSignedAmountFen(amountFen: Long): String = when {
 
 /** 账单展示与分页合并策略（纯函数，可 JVM 单测）。
  * 类型映射覆盖服务端现有流水类型（llm_charge/signup_bonus/redeem/topup/
- * payment_recharge/payment_refund/refund_failed/admin_adjust/checkin_bonus/invite_bonus）及常见别名，
+ * payment_recharge/payment_refund/refund_failed/membership_purchase/admin_membership/
+ * admin_adjust/checkin_bonus/invite_bonus）及常见别名，
  * 未知类型按收支方向兜底显示，避免新流水先于客户端文案上线时露原始字符串。 */
 object BillingLedgerPolicy {
 
@@ -58,6 +59,8 @@ object BillingLedgerPolicy {
         "invite_bonus", "invite_reward", "invite", "referral", "referral_bonus" -> "邀请"
         "payment_refund" -> "退款"
         "refund_failed" -> "退款失败"
+        "membership_purchase", "vip_purchase", "membership" -> "会员开通"
+        "admin_membership", "vip_grant" -> "会员赠送"
         "admin_adjust", "adjust", "adjustment" -> "调整"
         else -> "其他"
     }

@@ -10,6 +10,7 @@ import com.persona.ar.data.model.MemoryItem
 import com.persona.ar.data.model.PersonaModelManifest
 import com.persona.ar.data.model.PersonaStatus
 import com.persona.ar.data.model.LedgerEntry
+import com.persona.ar.data.model.MembershipPlan
 import com.persona.ar.data.model.PayAmountDefaults
 import com.persona.ar.data.model.PayOrderStatus
 import com.persona.ar.data.model.PayPhase
@@ -98,6 +99,13 @@ data class PersonaUiState(
     val checkinAmountFen: Long = 0L,
     val checkinStreak: Int = 0,
     val isCheckinLoading: Boolean = false,
+    // 会员：状态、可购套餐与购买中标记
+    val membershipActive: Boolean = false,
+    val membershipPlan: String = "",
+    val membershipExpiresAt: String? = null,
+    val membershipDiscountPercent: Int = 100,
+    val membershipPlans: List<MembershipPlan> = emptyList(),
+    val isMembershipLoading: Boolean = false,
     val authMessage: String? = null,
     /** 成功类账号提示（签到/改密成功），与红色错误 authMessage 分开渲染。 */
     val authSuccessMessage: String? = null,
