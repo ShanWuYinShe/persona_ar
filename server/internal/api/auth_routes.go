@@ -185,6 +185,7 @@ type billingLedgerView struct {
 	CompletionTokens int       `json:"completion_tokens"`
 	BalanceAfter     int64     `json:"balance_after"`
 	Note             string    `json:"note,omitempty"`
+	DiscountPercent  int       `json:"discount_percent,omitempty"`
 }
 
 func handleBillingLedger(c *gin.Context) {
@@ -201,7 +202,7 @@ func handleBillingLedger(c *gin.Context) {
 	entries, hasMore := billing.DefaultStore.LedgerForAccount(c.GetString("account_id"), c.Query("type"), before, limit)
 	views := make([]billingLedgerView, 0, len(entries))
 	for _, e := range entries {
-		views = append(views, billingLedgerView{TS: e.TS, Type: e.Type, DeltaFen: e.DeltaFen, CostFen: e.CostFen, Model: e.Model, PromptTokens: e.PromptTokens, CompletionTokens: e.CompletionTokens, BalanceAfter: e.BalanceAfter, Note: e.Note})
+		views = append(views, billingLedgerView{TS: e.TS, Type: e.Type, DeltaFen: e.DeltaFen, CostFen: e.CostFen, Model: e.Model, PromptTokens: e.PromptTokens, CompletionTokens: e.CompletionTokens, BalanceAfter: e.BalanceAfter, Note: e.Note, DiscountPercent: e.DiscountPercent})
 	}
 	c.JSON(http.StatusOK, gin.H{"entries": views, "has_more": hasMore})
 }
