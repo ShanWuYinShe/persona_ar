@@ -13,6 +13,9 @@ import com.persona.ar.data.model.CheckinResponse
 import com.persona.ar.data.model.CreatePayOrderRequest
 import com.persona.ar.data.model.CreatePayOrderResponse
 import com.persona.ar.data.model.LedgerResponse
+import com.persona.ar.data.model.MembershipPurchaseRequest
+import com.persona.ar.data.model.MembershipPurchaseResponse
+import com.persona.ar.data.model.MembershipResponse
 import com.persona.ar.data.model.PayErrorMapper
 import com.persona.ar.data.model.PayOrderResponse
 import com.persona.ar.data.model.PayProvidersResponse
@@ -75,6 +78,14 @@ class PersonaRepository {
     /** 每日签到：成功返回奖励与新余额；409 already_checked_in 走 AuthErrorMapper 的 ALREADY_CHECKED_IN。 */
     suspend fun checkin(): Result<CheckinResponse> =
         authCall { ApiClient.service.checkin() }
+
+    /** 会员状态与套餐；失败按普通账号错误处理。 */
+    suspend fun membership(): Result<MembershipResponse> =
+        authCall { ApiClient.service.membership() }
+
+    /** 购买/续费会员：成功返回新会员状态与余额；402 映射为 INSUFFICIENT_BALANCE。 */
+    suspend fun purchaseMembership(planId: String): Result<MembershipPurchaseResponse> =
+        authCall { ApiClient.service.purchaseMembership(MembershipPurchaseRequest(planId.trim())) }
 
     suspend fun ledger(before: String? = null, limit: Int = 50): Result<LedgerResponse> =
         authCall { ApiClient.service.ledger(limit = limit, before = before?.trim()?.takeIf { it.isNotEmpty() }) }

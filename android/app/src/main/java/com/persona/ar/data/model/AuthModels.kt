@@ -12,7 +12,9 @@ data class AuthAccount(
     /** 本人邀请码（GET /auth/me 的 account.invite_code）；旧服务端不返回时为空。 */
     @SerializedName("invite_code") val inviteCode: String = "",
     /** 签到状态若随 account 返回（兼容口径）；正式口径在 me 响应顶层 checkin。 */
-    val checkin: CheckinInfo? = null
+    val checkin: CheckinInfo? = null,
+    @SerializedName("membership_plan") val membershipPlan: String = "",
+    @SerializedName("membership_expires_at") val membershipExpiresAt: String? = null
 )
 
 data class AuthCredentialsRequest(
@@ -56,7 +58,43 @@ data class AuthMeResponse(
     /** 邀请码顶层口径（与 account.invite_code 二选一，客户端取先到的非空值）。 */
     @SerializedName("invite_code") val inviteCode: String = "",
     /** 今日签到状态：{checked_in_today, amount_fen, streak}。 */
-    val checkin: CheckinInfo? = null
+    val checkin: CheckinInfo? = null,
+    /** 会员状态：{active, plan, expires_at, discount_percent}。 */
+    val membership: MembershipInfo? = null
+)
+
+/** 会员状态。 */
+data class MembershipInfo(
+    val active: Boolean = false,
+    val plan: String = "",
+    @SerializedName("expires_at") val expiresAt: String? = null,
+    @SerializedName("discount_percent") val discountPercent: Int = 100
+)
+
+/** 会员套餐定义（GET /membership 的 plans 项）。 */
+data class MembershipPlan(
+    val id: String = "",
+    val label: String = "",
+    val days: Int = 0,
+    @SerializedName("price_fen") val priceFen: Long = 0L,
+    val benefits: List<String> = emptyList()
+)
+
+/** GET /api/v1/membership 响应：{membership, plans}。 */
+data class MembershipResponse(
+    val membership: MembershipInfo? = null,
+    val plans: List<MembershipPlan> = emptyList()
+)
+
+/** POST /api/v1/membership/purchase 请求。 */
+data class MembershipPurchaseRequest(
+    @SerializedName("plan_id") val planId: String
+)
+
+/** POST /api/v1/membership/purchase 响应：{membership, balance_fen}。 */
+data class MembershipPurchaseResponse(
+    val membership: MembershipInfo? = null,
+    @SerializedName("balance_fen") val balanceFen: Long? = null
 )
 
 data class RedeemRequest(val code: String)

@@ -43,6 +43,7 @@ import androidx.compose.ui.window.Dialog
 import com.persona.ar.character.skeleton.SkeletonStance
 import com.persona.ar.data.model.ActionType
 import com.persona.ar.data.model.BillingLedgerPolicy
+import com.persona.ar.data.model.MembershipPlan
 import com.persona.ar.data.model.BubbleDisplayMode
 import com.persona.ar.data.model.VoiceMode
 import com.persona.ar.data.model.formatBalanceFen
@@ -111,6 +112,14 @@ fun SettingsDialog(
     checkinAmountFen: Long = 0L,
     checkinStreak: Int = 0,
     isCheckinLoading: Boolean = false,
+    // 会员：状态、套餐（价格/权益）与购买中标记
+    membershipActive: Boolean = false,
+    membershipPlan: String = "",
+    membershipExpiresAt: String? = null,
+    membershipDiscountPercent: Int = 100,
+    membershipPlans: List<MembershipPlan> = emptyList(),
+    isMembershipLoading: Boolean = false,
+    onPurchaseMembership: (planId: String) -> Unit = {},
     authSuccessMessage: String? = null,
     passwordChangeSuccessCount: Int = 0,
     onLogin: (username: String, password: String) -> Unit = { _, _ -> },
@@ -144,6 +153,7 @@ fun SettingsDialog(
     var asrLanguage by remember { mutableStateOf(currentAsrLanguage) }
     var showAsrApiKey by remember { mutableStateOf(false) }
     var showModelCredits by remember { mutableStateOf(false) }
+    var showMembershipConfirm by remember { mutableStateOf(false) }
     var authUsernameInput by remember { mutableStateOf(currentAuthUsername) }
     var authPassword by remember { mutableStateOf("") }
     var showAuthPassword by remember { mutableStateOf(false) }
@@ -641,6 +651,37 @@ fun SettingsDialog(
                             color = Color(0xFF6B587B),
                             lineHeight = 14.sp
                         )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = if (membershipActive) {
+                                    "会员：" + (membershipExpiresAt?.take(10)?.let { "有效期至 $it" } ?: "已开通") +
+                                        "（LLM 计费 " + (membershipDiscountPercent.coerceIn(1, 100) / 10) + " 折）"
+                                } else {
+                                    "会员：未开通"
+                                },
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (membershipActive) Color(0xFFB8860B) else Color(0xFF6B587B),
+                                modifier = Modifier.weight(1f)
+                            )
+                            val vipPlan = membershipPlans.firstOrNull { it.id == "vip30" } ?: membershipPlans.firstOrNull()
+                            GameMiniChip(
+                                title = when {
+                                    isMembershipLoading -> "开通中..."
+                                    vipPlan == null -> "开通会员"
+                                    membershipActive -> "续费 " + formatBalanceFen(vipPlan.priceFen)
+                                    else -> "开通 " + formatBalanceFen(vipPlan.priceFen)
+                                },
+                                isSelected = membershipActive,
+                                activeColor = Color(0xFFB8860B),
+                                onClick = { if (!isMembershipLoading && vipPlan != null) showMembershipConfirm = true },
+                                horizontalPadding = 10.dp
+                            )
+                        }
                         Text(
                             text = "邀请码",
                             fontSize = 11.sp,
@@ -1196,6 +1237,43 @@ fun SettingsDialog(
 
     if (showModelCredits) {
         ModelCreditsDialog(onDismiss = { showModelCredits = false })
+    }
+
+    if (showMembershipConfirm) {
+        val plan = membershipPlans.firstOrNull { it.id == "vip30" } ?: membershipPlans.firstOrNull()
+        AlertDialog(
+            onDismissRequest = { showMembershipConfirm = false },
+            title = { Text(if (membershipActive) "续费会员月卡" else "开通会员月卡", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = plan?.let { (if (membershipActive) "续费" else "开通") + it.label + "：" + formatBalanceFen(it.priceFen) + " / " + it.days + " 天" }
+                            ?: "会员月卡：¥10.00 / 30 天",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    (plan?.benefits ?: emptyList()).forEach { benefit ->
+                        Text(text = "· " + benefit, fontSize = 12.sp)
+                    }
+                    Text(
+                        text = if (membershipActive) "续费天数将叠加在当前到期时间之后。" else "开通后立即生效，外部 LLM 调用按会员价计费。",
+                        fontSize = 11.sp,
+                        color = Color(0xFF6B587B)
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showMembershipConfirm = false
+                    plan?.let { onPurchaseMembership(it.id) }
+                }) {
+                    Text("确认支付 " + (plan?.let { formatBalanceFen(it.priceFen) } ?: "¥10.00"), color = Color(0xFFB8860B), fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showMembershipConfirm = false }) { Text("取消") }
+            }
+        )
     }
 }
 

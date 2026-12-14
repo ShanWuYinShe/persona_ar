@@ -1011,7 +1011,11 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
                             inviteCode = inviteCode.takeIf { it.isNotBlank() } ?: current.inviteCode,
                             checkinCheckedInToday = checkin?.checkedInToday ?: current.checkinCheckedInToday,
                             checkinAmountFen = checkin?.amountFen ?: current.checkinAmountFen,
-                            checkinStreak = checkin?.streak ?: current.checkinStreak
+                            checkinStreak = checkin?.streak ?: current.checkinStreak,
+                            membershipActive = resp.membership?.active ?: current.membershipActive,
+                            membershipPlan = resp.membership?.plan ?: current.membershipPlan,
+                            membershipExpiresAt = resp.membership?.expiresAt ?: current.membershipExpiresAt,
+                            membershipDiscountPercent = resp.membership?.discountPercent ?: current.membershipDiscountPercent
                         )
                     }
                     persistCurrentSettings()
@@ -1127,6 +1131,82 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
                             current.copy(
                                 isCheckinLoading = false,
                                 authMessage = authError?.message ?: "签到失败，请稍后重试"
+                            )
+                        }
+                    }
+                }
+            )
+        }
+    }
+
+    /** 刷新会员状态与套餐（打开设置/购买后调用）；失败静默，不打扰用户。 */
+    fun refreshMembership() {
+        if (!_uiState.value.isLoggedIn) return
+        viewModelScope.launch {
+            repository.membership().fold(
+                onSuccess = { resp ->
+                    val m = resp.membership
+                    _uiState.update { current ->
+                        current.copy(
+                            membershipActive = m?.active ?: current.membershipActive,
+                            membershipPlan = m?.plan ?: current.membershipPlan,
+                            membershipExpiresAt = m?.expiresAt ?: current.membershipExpiresAt,
+                            membershipDiscountPercent = m?.discountPercent ?: current.membershipDiscountPercent,
+                            membershipPlans = resp.plans.ifEmpty { current.membershipPlans }
+                        )
+                    }
+                },
+                onFailure = { /* 会员信息非关键路径，失败保持旧值 */ }
+            )
+        }
+    }
+
+    /** 余额购买/续费会员：成功刷新余额与会员状态；余额不足提示充值；旧 token 失效按统一逻辑退出。 */
+    fun purchaseMembership(planId: String) {
+        if (!_uiState.value.isLoggedIn) {
+            notifyLoginRequired()
+            return
+        }
+        if (_uiState.value.isMembershipLoading) return
+        val id = planId.trim()
+        if (id.isEmpty()) {
+            _uiState.update { it.copy(authMessage = "会员套餐无效，请稍后重试") }
+            return
+        }
+        _uiState.update { it.copy(isMembershipLoading = true, authMessage = null, authSuccessMessage = null) }
+        viewModelScope.launch {
+            repository.purchaseMembership(id).fold(
+                onSuccess = { resp ->
+                    val m = resp.membership
+                    _uiState.update { current ->
+                        current.copy(
+                            isMembershipLoading = false,
+                            balanceFen = resp.balanceFen ?: current.balanceFen,
+                            membershipActive = m?.active ?: true,
+                            membershipPlan = m?.plan ?: current.membershipPlan,
+                            membershipExpiresAt = m?.expiresAt ?: current.membershipExpiresAt,
+                            membershipDiscountPercent = m?.discountPercent ?: current.membershipDiscountPercent,
+                            authSuccessMessage = "会员已开通" + (m?.expiresAt?.take(10)?.let { "，有效期至 $it" } ?: "")
+                        )
+                    }
+                    resetAuthPrompt()
+                    persistCurrentSettings()
+                    refreshMembership()
+                },
+                onFailure = { e ->
+                    val authError = e as? AuthException
+                    when {
+                        authError != null && handleSessionInvalidation(authError) -> Unit
+                        authError?.kind == AuthErrorKind.INSUFFICIENT_BALANCE -> _uiState.update { current ->
+                            current.copy(
+                                isMembershipLoading = false,
+                                authMessage = "余额不足，请先充值后再开通会员"
+                            )
+                        }
+                        else -> _uiState.update { current ->
+                            current.copy(
+                                isMembershipLoading = false,
+                                authMessage = authError?.message ?: "会员开通失败，请稍后重试"
                             )
                         }
                     }
@@ -2507,6 +2587,7 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
                 serverProbeStatus = if (!isOpen) null else it.serverProbeStatus
             )
         }
+        if (isOpen && _uiState.value.isLoggedIn) refreshMembership()
     }
 
     fun dismissError() {
