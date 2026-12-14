@@ -93,6 +93,7 @@ func handleMe(c *gin.Context) {
 			"amount_fen":       todayAmount,
 			"streak":           streak,
 		},
+		"membership": billing.MembershipInfoFor(acc),
 	})
 }
 

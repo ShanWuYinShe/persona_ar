@@ -96,6 +96,11 @@ type Config struct {
 	InviteBonusFen   int
 	InviteWelcomeFen int
 	CheckinBonusFen  int
+
+	// ===== 会员（vip30 月卡）=====
+	// VIPMonthPriceFen 月卡价格（分）；VIPDiscountPercent 会员调用折扣百分比（50=半价）。
+	VIPMonthPriceFen   int
+	VIPDiscountPercent int
 }
 
 var Settings *Config
@@ -149,6 +154,8 @@ func LoadConfig() *Config {
 	inviteBonusFen := getEnvInt("INVITE_BONUS_FEN", 100)
 	inviteWelcomeFen := getEnvInt("INVITE_WELCOME_FEN", 50)
 	checkinBonusFen := getEnvInt("CHECKIN_BONUS_FEN", 10)
+	vipMonthPriceFen := getEnvInt("VIP_MONTH_PRICE_FEN", 1000)
+	vipDiscountPercent := getEnvInt("VIP_DISCOUNT_PERCENT", 50)
 	ttsEnabled := getEnvBool("TTS_ENABLED", true)
 	ttsVoice := getEnv("TTS_VOICE", "zh-CN-XiaoyiNeural")
 	ttsVoiceMale := getEnv("TTS_VOICE_MALE", "zh-CN-YunxiNeural")
@@ -206,6 +213,8 @@ func LoadConfig() *Config {
 		InviteBonusFen:                 inviteBonusFen,
 		InviteWelcomeFen:               inviteWelcomeFen,
 		CheckinBonusFen:                checkinBonusFen,
+		VIPMonthPriceFen:               vipMonthPriceFen,
+		VIPDiscountPercent:             vipDiscountPercent,
 
 		TTSProvider:    ttsProvider,
 		TTSProxy:       ttsProxy,

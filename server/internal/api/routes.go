@@ -82,6 +82,7 @@ func RegisterRoutes(r *gin.Engine) {
 	authLimiter := newChatRateLimiter(10, 10)
 	authLimiter.label = "认证限流"
 	RegisterAuthRoutes(apiV1, authLimiter)
+	RegisterMembershipRoutes(apiV1)
 	paySvc := newPayService()
 	RegisterAdminRoutes(apiV1, paySvc)
 	RegisterPayRoutes(apiV1, paySvc)

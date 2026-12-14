@@ -18,15 +18,17 @@ import (
 )
 
 const (
-	LedgerLLMCharge       = "llm_charge"
-	LedgerSignupBonus     = "signup_bonus"
-	LedgerRedeem          = "redeem"
-	LedgerTopup           = "topup"
-	LedgerAdminAdjust     = "admin_adjust"
-	LedgerPaymentRecharge = "payment_recharge"
-	LedgerPaymentRefund   = "payment_refund"
-	LedgerCheckinBonus    = "checkin_bonus"
-	LedgerInviteBonus     = "invite_bonus"
+	LedgerLLMCharge          = "llm_charge"
+	LedgerSignupBonus        = "signup_bonus"
+	LedgerRedeem             = "redeem"
+	LedgerTopup              = "topup"
+	LedgerAdminAdjust        = "admin_adjust"
+	LedgerPaymentRecharge    = "payment_recharge"
+	LedgerPaymentRefund      = "payment_refund"
+	LedgerCheckinBonus       = "checkin_bonus"
+	LedgerInviteBonus        = "invite_bonus"
+	LedgerMembershipPurchase = "membership_purchase"
+	LedgerAdminMembership    = "admin_membership"
 )
 
 var (
@@ -63,20 +65,25 @@ type Account struct {
 	// LastCheckinDay 最近签到日（Asia/Shanghai 的 YYYY-MM-DD），空表示从未签到。
 	LastCheckinDay string `json:"last_checkin_day,omitempty"`
 	CheckinStreak  int    `json:"checkin_streak,omitempty"`
+	// MembershipPlan 会员套餐（vip30）；MembershipExpiresAt 到期时间，空/过期即非会员。
+	MembershipPlan      string     `json:"membership_plan,omitempty"`
+	MembershipExpiresAt *time.Time `json:"membership_expires_at,omitempty"`
 }
 
 // PublicAccount 对外账号视图（不含密码哈希）。金额单位：分。
 type PublicAccount struct {
-	ID         string    `json:"id"`
-	Username   string    `json:"username"`
-	BalanceFen int64     `json:"balance_fen"`
-	CreatedAt  time.Time `json:"created_at"`
-	InviteCode string    `json:"invite_code,omitempty"`
-	Banned     bool      `json:"banned"`
+	ID                  string     `json:"id"`
+	Username            string     `json:"username"`
+	BalanceFen          int64      `json:"balance_fen"`
+	CreatedAt           time.Time  `json:"created_at"`
+	InviteCode          string     `json:"invite_code,omitempty"`
+	Banned              bool       `json:"banned"`
+	MembershipPlan      string     `json:"membership_plan,omitempty"`
+	MembershipExpiresAt *time.Time `json:"membership_expires_at,omitempty"`
 }
 
 func (a *Account) Public() PublicAccount {
-	return PublicAccount{ID: a.ID, Username: a.Username, BalanceFen: a.BalanceFen, CreatedAt: a.CreatedAt, InviteCode: a.InviteCode, Banned: a.Banned}
+	return PublicAccount{ID: a.ID, Username: a.Username, BalanceFen: a.BalanceFen, CreatedAt: a.CreatedAt, InviteCode: a.InviteCode, Banned: a.Banned, MembershipPlan: a.MembershipPlan, MembershipExpiresAt: a.MembershipExpiresAt}
 }
 
 // RedeemCode 一次性兑换码（明文只在生成时返回一次，落盘 codes.json）。
@@ -104,6 +111,7 @@ type LedgerEntry struct {
 	BalanceAfter     int64     `json:"balance_after"`
 	OverdraftFen     int64     `json:"overdraft_fen,omitempty"`
 	Note             string    `json:"note,omitempty"`
+	DiscountPercent  int       `json:"discount_percent,omitempty"`
 }
 
 // Store 账号+兑换码+流水的进程内存储：单 mutex 保证扣费原子、多实例不共享（单实例部署）。
