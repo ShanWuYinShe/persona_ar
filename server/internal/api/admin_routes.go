@@ -44,6 +44,7 @@ func RegisterAdminRoutes(rg *gin.RouterGroup, svc *pay.Service) {
 		group.POST("/balance", handleAdminBalance)
 		group.GET("/ledger", handleAdminLedger)
 		group.POST("/refund", func(c *gin.Context) { handleAdminRefund(c, svc) })
+		group.POST("/membership", handleAdminMembership)
 		group.GET("/refunds", func(c *gin.Context) { handleAdminRefunds(c, svc) })
 		group.GET("/reconciliation", func(c *gin.Context) { handleAdminReconciliation(c, svc) })
 		group.GET("/orders/:order_id", func(c *gin.Context) { handleAdminGetOrder(c, svc) })
@@ -284,7 +285,29 @@ func handleAdminSummary(c *gin.Context, svc *pay.Service) {
 		"total_balance_fen": totalBalanceFen,
 		"paid_orders":       paidOrders,
 		"revenue_fen":       revenueFen,
+		"members_active":    billing.DefaultStore.ActiveMembers(),
 	})
+}
+
+func handleAdminMembership(c *gin.Context) {
+	if !adminAuthorized(c) {
+		return
+	}
+	var req struct {
+		Username string `json:"username"`
+		Days     int    `json:"days"`
+		Note     string `json:"note"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"code": "invalid_request", "detail": "请求参数不合法"})
+		return
+	}
+	acc, err := billing.DefaultStore.GrantMembership(req.Username, req.Days, req.Note)
+	if err != nil {
+		writeAdminStoreError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"status": "ok", "account": acc.Public(), "membership": billing.MembershipInfoFor(acc)})
 }
 
 func handleAdminBan(c *gin.Context) {

@@ -167,13 +167,19 @@ func (s *Store) Balance(accountID string) (int64, bool) {
 	return acc.BalanceFen, true
 }
 
-// CheckAfford 判断余额是否足以承担预授权估算成本。
+// CheckAfford 判断余额是否足以承担预授权估算成本；会员按折后价校验，与结算口径一致。
 func (s *Store) CheckAfford(accountID string, estCostFen int64) (balance int64, ok bool) {
-	balance, exists := s.Balance(accountID)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	acc, exists := s.accounts[accountID]
 	if !exists {
 		return 0, false
 	}
-	return balance, balance >= estCostFen
+	cost := estCostFen
+	if acc.MembershipActive(s.now()) {
+		cost = DiscountFen(cost, VIPDiscountPercent())
+	}
+	return acc.BalanceFen, acc.BalanceFen >= cost
 }
 
 // ListUsers 按注册顺序返回账号列表（limit<=0 回退 50，上限 1000）。
@@ -301,11 +307,16 @@ func (s *Store) CreditByAccountID(accountID string, amountFen int64, ledgerType,
 // SettleLLMCharge 按真实 token 用量结算一次外部 LLM 调用：费用向上取整、最低 1 分；余额不足时只扣到 0，差额记 overdraft_fen 并 warn。
 func (s *Store) SettleLLMCharge(accountID, requestID, model string, promptTokens, completionTokens int) (chargedFen, balanceAfter, overdraftFen int64, err error) {
 	cost := CostFen(promptTokens, completionTokens)
+	discountPercent := 0
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	acc, ok := s.accounts[accountID]
 	if !ok {
 		return 0, 0, 0, ErrUserNotFound
+	}
+	if acc.MembershipActive(s.now()) {
+		discountPercent = VIPDiscountPercent()
+		cost = DiscountFen(cost, discountPercent)
 	}
 	chargedFen = cost
 	if chargedFen > acc.BalanceFen {
@@ -323,6 +334,7 @@ func (s *Store) SettleLLMCharge(accountID, requestID, model string, promptTokens
 		CompletionTokens: completionTokens,
 		CostFen:          chargedFen,
 		OverdraftFen:     overdraftFen,
+		DiscountPercent:  discountPercent,
 	})
 	s.saveAccountsLocked()
 	if overdraftFen > 0 {

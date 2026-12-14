@@ -46,6 +46,8 @@ services:
       - INVITE_BONUS_FEN=${INVITE_BONUS_FEN:-100}
       - INVITE_WELCOME_FEN=${INVITE_WELCOME_FEN:-50}
       - CHECKIN_BONUS_FEN=${CHECKIN_BONUS_FEN:-10}
+      - VIP_MONTH_PRICE_FEN=${VIP_MONTH_PRICE_FEN:-1000}
+      - VIP_DISCOUNT_PERCENT=${VIP_DISCOUNT_PERCENT:-50}
       # ===== 支付渠道（微信 H5 / 支付宝手机网站 / Mock）：密钥只从文件路径读取，挂载 deploy/secrets 只读目录，建议生产填真实密钥文件 chmod 600 =====
       - WECHAT_PAY_APP_ID=${WECHAT_PAY_APP_ID:-}
       - WECHAT_PAY_MCH_ID=${WECHAT_PAY_MCH_ID:-}
