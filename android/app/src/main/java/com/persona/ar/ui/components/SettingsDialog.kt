@@ -120,6 +120,8 @@ fun SettingsDialog(
     membershipPlans: List<MembershipPlan> = emptyList(),
     isMembershipLoading: Boolean = false,
     onPurchaseMembership: (planId: String) -> Unit = {},
+    onExportAccount: () -> Unit = {},
+    onDeleteAccount: (password: String) -> Unit = {},
     authSuccessMessage: String? = null,
     passwordChangeSuccessCount: Int = 0,
     onLogin: (username: String, password: String) -> Unit = { _, _ -> },
@@ -154,6 +156,8 @@ fun SettingsDialog(
     var showAsrApiKey by remember { mutableStateOf(false) }
     var showModelCredits by remember { mutableStateOf(false) }
     var showMembershipConfirm by remember { mutableStateOf(false) }
+    var showDeleteAccount by remember { mutableStateOf(false) }
+    var deleteAccountPassword by remember { mutableStateOf("") }
     var authUsernameInput by remember { mutableStateOf(currentAuthUsername) }
     var authPassword by remember { mutableStateOf("") }
     var showAuthPassword by remember { mutableStateOf(false) }
@@ -797,6 +801,25 @@ fun SettingsDialog(
                                 modifier = Modifier.weight(1f)
                             )
                         }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            GameMiniChip(
+                                title = "导出我的数据",
+                                isSelected = false,
+                                activeColor = Color(0xFF00B0FF),
+                                onClick = onExportAccount,
+                                modifier = Modifier.weight(1f)
+                            )
+                            GameMiniChip(
+                                title = "注销账号",
+                                isSelected = false,
+                                activeColor = Color(0xFFFF5252),
+                                onClick = { deleteAccountPassword = ""; showDeleteAccount = true },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                         if (showChangePassword) {
                             OutlinedTextField(
                                 value = oldPasswordInput,
@@ -1237,6 +1260,36 @@ fun SettingsDialog(
 
     if (showModelCredits) {
         ModelCreditsDialog(onDismiss = { showModelCredits = false })
+    }
+
+    if (showDeleteAccount) {
+        AlertDialog(
+            onDismissRequest = { showDeleteAccount = false },
+            title = { Text("注销账号", fontWeight = FontWeight.Bold, color = Color(0xFFD32F2F)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("注销后将无法登录此账号，旧登录凭证立即失效，用户名与邀请码会被释放。", fontSize = 12.sp)
+                    Text("余额需为 0 且会员不在有效期内才能注销；账单流水将去标识化保留用于对账。", fontSize = 11.sp, color = Color(0xFF6B587B))
+                    OutlinedTextField(
+                        value = deleteAccountPassword,
+                        onValueChange = { deleteAccountPassword = it },
+                        label = { Text("输入登录密码确认", fontSize = 11.sp) },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = deleteAccountPassword.isNotBlank() && !isAuthLoading,
+                    onClick = { showDeleteAccount = false; onDeleteAccount(deleteAccountPassword) }
+                ) { Text("确认注销", color = Color(0xFFD32F2F), fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteAccount = false }) { Text("取消") }
+            }
+        )
     }
 
     if (showMembershipConfirm) {
