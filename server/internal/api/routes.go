@@ -28,6 +28,8 @@ var BuildCommit = "dev"
 var serviceStartedAt = time.Now()
 
 func RegisterRoutes(r *gin.Engine) {
+	// HTTP 指标中间件需在所有路由注册前挂载。
+	r.Use(metricsMiddleware())
 	// 健康检查探针
 	r.GET("/healthz", func(c *gin.Context) {
 		llmMode := "external"
@@ -84,6 +86,7 @@ func RegisterRoutes(r *gin.Engine) {
 	RegisterAuthRoutes(apiV1, authLimiter)
 	RegisterMembershipRoutes(apiV1)
 	paySvc := newPayService()
+	r.GET("/metrics", func(c *gin.Context) { handleMetrics(c, paySvc) })
 	RegisterAdminRoutes(apiV1, paySvc)
 	RegisterPayRoutes(apiV1, paySvc)
 
