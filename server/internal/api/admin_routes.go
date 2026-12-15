@@ -16,21 +16,47 @@ import (
 	"github.com/ShanWuYinShe/persona_ar/server/internal/pay"
 )
 
+// adminAuthorized 校验 X-Admin-Token：ADMIN_TOKEN 视为默认管理员 "admin"；ADMIN_TOKENS 可配置多管理员 name:token（逗号分隔）。成功时把操作人写入上下文供审计使用。
 func adminAuthorized(c *gin.Context) bool {
 	want := ""
+	extra := ""
 	if config.Settings != nil {
 		want = config.Settings.AdminToken
+		extra = config.Settings.AdminTokens
 	}
-	if strings.TrimSpace(want) == "" {
+	if strings.TrimSpace(want) == "" && strings.TrimSpace(extra) == "" {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"code": "admin_not_configured", "detail": "管理接口未配置"})
 		return false
 	}
 	got := c.GetHeader("X-Admin-Token")
-	if subtle.ConstantTimeCompare([]byte(got), []byte(want)) != 1 {
-		c.JSON(http.StatusUnauthorized, gin.H{"code": "admin_required", "detail": "管理员凭证无效"})
-		return false
+	if strings.TrimSpace(want) != "" && subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1 {
+		c.Set("admin_actor", "admin")
+		return true
 	}
-	return true
+	for _, pair := range strings.Split(extra, ",") {
+		name, token, ok := strings.Cut(strings.TrimSpace(pair), ":")
+		name = strings.TrimSpace(name)
+		token = strings.TrimSpace(token)
+		if ok && name != "" && token != "" && subtle.ConstantTimeCompare([]byte(got), []byte(token)) == 1 {
+			c.Set("admin_actor", name)
+			return true
+		}
+	}
+	c.JSON(http.StatusUnauthorized, gin.H{"code": "admin_required", "detail": "管理员凭证无效"})
+	return false
+}
+
+// adminActor 返回已认证管理员名称（审计展示用）。
+func adminActor(c *gin.Context) string {
+	if v := c.GetString("admin_actor"); v != "" {
+		return v
+	}
+	return "admin"
+}
+
+// auditAdmin 记录一次管理操作（只记动作与目标，不记令牌/密码/兑换码明文）。
+func auditAdmin(c *gin.Context, action, target, detail string) {
+	billing.DefaultStore.AppendAdminAudit(adminActor(c), action, target, detail)
 }
 
 func RegisterAdminRoutes(rg *gin.RouterGroup, svc *pay.Service) {
@@ -48,6 +74,8 @@ func RegisterAdminRoutes(rg *gin.RouterGroup, svc *pay.Service) {
 		group.GET("/refunds", func(c *gin.Context) { handleAdminRefunds(c, svc) })
 		group.GET("/reconciliation", func(c *gin.Context) { handleAdminReconciliation(c, svc) })
 		group.GET("/orders/:order_id", func(c *gin.Context) { handleAdminGetOrder(c, svc) })
+		group.GET("/audit", handleAdminAudit)
+		group.GET("/me", func(c *gin.Context) { handleAdminMe(c) })
 	}
 }
 
@@ -89,6 +117,7 @@ func handleAdminTopup(c *gin.Context) {
 		writeAdminStoreError(c, err)
 		return
 	}
+	auditAdmin(c, "topup", req.Username, "amount_fen="+strconv.FormatInt(req.AmountFen, 10)+" note="+req.Note)
 	c.JSON(http.StatusOK, gin.H{"status": "ok", "account": acc.Public()})
 }
 
@@ -109,6 +138,7 @@ func handleAdminCodes(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"code": "invalid_request", "detail": "amount_fen/count 不合法"})
 		return
 	}
+	auditAdmin(c, "create_codes", "", "count="+strconv.Itoa(req.Count)+" amount_fen="+strconv.FormatInt(req.AmountFen, 10))
 	c.JSON(http.StatusOK, gin.H{"codes": codes, "amount_fen": req.AmountFen})
 }
 
@@ -124,11 +154,16 @@ func handleAdminBalance(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"code": "invalid_request", "detail": "请求参数不合法"})
 		return
 	}
+	before := int64(0)
+	if cur, ok := billing.DefaultStore.AccountByUsername(req.Username); ok {
+		before = cur.BalanceFen
+	}
 	acc, err := billing.DefaultStore.SetBalance(req.Username, req.BalanceFen)
 	if err != nil {
 		writeAdminStoreError(c, err)
 		return
 	}
+	auditAdmin(c, "set_balance", req.Username, "before_fen="+strconv.FormatInt(before, 10)+" after_fen="+strconv.FormatInt(req.BalanceFen, 10))
 	c.JSON(http.StatusOK, gin.H{"status": "ok", "account": acc.Public()})
 }
 
@@ -171,6 +206,7 @@ func handleAdminRefund(c *gin.Context, svc *pay.Service) {
 		writeAdminRefundError(c, err)
 		return
 	}
+	auditAdmin(c, "refund", req.OrderID, "amount_fen="+strconv.FormatInt(result.AmountFen, 10)+" refund_no="+result.RefundNo+" status="+result.Status+" reason="+req.Reason)
 	c.JSON(http.StatusOK, gin.H{
 		"refund_no":   result.RefundNo,
 		"order_id":    result.OrderID,
@@ -307,6 +343,7 @@ func handleAdminMembership(c *gin.Context) {
 		writeAdminStoreError(c, err)
 		return
 	}
+	auditAdmin(c, "grant_membership", req.Username, "days="+strconv.Itoa(req.Days)+" note="+req.Note)
 	c.JSON(http.StatusOK, gin.H{"status": "ok", "account": acc.Public(), "membership": billing.MembershipInfoFor(acc)})
 }
 
@@ -327,7 +364,24 @@ func handleAdminBan(c *gin.Context) {
 		writeAdminStoreError(c, err)
 		return
 	}
+	auditAdmin(c, "ban", req.Username, "banned="+strconv.FormatBool(*req.Banned))
 	c.JSON(http.StatusOK, gin.H{"status": "ok", "account": acc.Public()})
+}
+
+// handleAdminAudit 返回最近管理操作审计（时间倒序）。
+func handleAdminAudit(c *gin.Context) {
+	if !adminAuthorized(c) {
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"entries": billing.DefaultStore.AdminAuditLog(parseLimitQuery(c, 100))})
+}
+
+// handleAdminMe 返回当前管理员名称（后台页面显示操作人）。
+func handleAdminMe(c *gin.Context) {
+	if !adminAuthorized(c) {
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"name": adminActor(c)})
 }
 
 func computeReconMismatches(svc *pay.Service, date string) []string {
