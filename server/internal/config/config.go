@@ -67,6 +67,8 @@ type Config struct {
 	AuthSecret string
 	// AdminToken 管理接口凭证（X-Admin-Token）；未配置时管理接口回 503。
 	AdminToken string
+	// AdminTokens 多管理员凭证：逗号分隔的 name:token（可选）；ADMIN_TOKEN 继续作为默认 "admin"。
+	AdminTokens string
 	// BillingDir 账单数据目录；空则用进程工作目录下 data/billing。
 	BillingDir string
 	// VisionEstTokensPerImage 视觉请求预授权时每张图片估算的输入 token 数。
@@ -130,6 +132,7 @@ func LoadConfig() *Config {
 	llmPriceOutputFenPer1K := getEnvFloat("LLM_PRICE_OUTPUT_FEN_PER_1K", 0.6)
 	authSecret := getEnv("AUTH_SECRET", "")
 	adminToken := getEnv("ADMIN_TOKEN", "")
+	adminTokens := getEnv("ADMIN_TOKENS", "")
 	billingDir := getEnv("BILLING_DIR", "")
 	visionEstTokensPerImage := getEnvInt("VISION_EST_TOKENS_PER_IMAGE", 1500)
 	wechatPayAppID := getEnv("WECHAT_PAY_APP_ID", "")
@@ -189,6 +192,7 @@ func LoadConfig() *Config {
 		LLMPriceOutputFenPer1K:         llmPriceOutputFenPer1K,
 		AuthSecret:                     authSecret,
 		AdminToken:                     adminToken,
+		AdminTokens:                    adminTokens,
 		BillingDir:                     billingDir,
 		VisionEstTokensPerImage:        visionEstTokensPerImage,
 		WechatPayAppID:                 wechatPayAppID,

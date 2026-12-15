@@ -42,6 +42,9 @@ input,button{margin:4px;padding:6px 10px}
 <h2>对账</h2>
 <div><input id="reconDate" type="date"><button id="loadRecon">查询对账</button></div>
 <pre id="reconOut"></pre>
+<h2>操作审计</h2>
+<div><button id="loadAudit">加载最近 100 条审计</button> <span id="actor"></span></div>
+<table><thead><tr><th>时间</th><th>操作人</th><th>动作</th><th>目标</th><th>详情</th></tr></thead><tbody id="audit"></tbody></table>
 <h2>流水查询</h2>
 <div><input id="ledgerUser" placeholder="用户名（留空查全部）"><button id="loadLedger">查询</button></div>
 <table><thead><tr><th>时间</th><th>类型</th><th>变动(分)</th><th>余额(分)</th><th>备注</th></tr></thead><tbody id="ledger"></tbody></table>
@@ -62,6 +65,8 @@ var currentOrder=null;
 document.getElementById("loadOrder").addEventListener("click",function(){var id=document.getElementById("refundOrderId").value.trim();if(!id){hint("请输入订单号");return;}api("/api/v1/admin/orders/"+encodeURIComponent(id)).then(function(r){return r.json().then(function(j){return {ok:r.ok,j:j};});}).then(function(x){if(!x.ok){hint("查单失败: "+JSON.stringify(x.j));currentOrder=null;return;}currentOrder=x.j;document.getElementById("orderInfo").textContent="状态:"+x.j.status+" 金额:"+x.j.amount_fen+" 已退:"+x.j.refunded_fen+" 渠道:"+x.j.provider;});});
 document.getElementById("doRefund").addEventListener("click",function(){if(!currentOrder||currentOrder.status!=="paid"){hint("没有可退款的已付订单，请先查单");return;}var amtRaw=document.getElementById("refundAmount").value.trim();var reason=document.getElementById("refundReason").value.trim();if(!confirm("确认对订单 "+currentOrder.id+" 退款?"))return;var body={order_id:currentOrder.id,reason:reason};if(amtRaw!==""){body.amount_fen=parseInt(amtRaw,10);}api("/api/v1/admin/refund",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}).then(function(r){return r.json().then(function(j){return {ok:r.ok,j:j};});}).then(function(x){if(!x.ok){hint("退款失败: "+JSON.stringify(x.j));return;}hint("退款成功: "+JSON.stringify(x.j));document.getElementById("loadOrder").click();loadAll();});});
 document.getElementById("loadRecon").addEventListener("click",function(){var d=document.getElementById("reconDate").value;var path="/api/v1/admin/reconciliation"+(d?"?date="+encodeURIComponent(d):"");api(path).then(function(r){return r.json();}).then(function(j){document.getElementById("reconOut").textContent=JSON.stringify(j,null,2);});});
+document.getElementById("loadAudit").addEventListener("click",function(){api("/api/v1/admin/audit?limit=100").then(function(r){return r.json();}).then(function(j){var tb=document.getElementById("audit");tb.innerHTML="";(j.entries||[]).forEach(function(e){var tr=document.createElement("tr");[e.ts,e.actor,e.action,e.target||"",e.detail||""].forEach(function(v){var td=document.createElement("td");td.textContent=v;tr.appendChild(td);});tb.appendChild(tr);});});});
+api("/api/v1/admin/me").then(function(r){return r.ok?r.json():null;}).then(function(j){if(j&&j.name){document.getElementById("actor").textContent="当前管理员："+j.name;}}).catch(function(){});
 document.getElementById("reconDate").value=new Date().toLocaleDateString("sv-SE");
 document.getElementById("tok").value=localStorage.getItem("admin_token")||"";
 if(tok()){loadAll();}

@@ -62,6 +62,7 @@ services:
       - LLM_PRICE_OUTPUT_FEN_PER_1K=${LLM_PRICE_OUTPUT_FEN_PER_1K:-0.6}
       - AUTH_SECRET=${AUTH_SECRET:-}
       - ADMIN_TOKEN=${ADMIN_TOKEN:-}
+      - ADMIN_TOKENS=${ADMIN_TOKENS:-}
       - BILLING_DIR=${BILLING_DIR:-data/billing}
       - VISION_EST_TOKENS_PER_IMAGE=${VISION_EST_TOKENS_PER_IMAGE:-1500}
       # ===== 增长激励：邀请返利与每日签到（分）=====
