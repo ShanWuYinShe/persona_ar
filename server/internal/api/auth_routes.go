@@ -20,6 +20,8 @@ func RegisterAuthRoutes(rg *gin.RouterGroup, authLimiter *chatRateLimiter) {
 		group.POST("/password", requireLoginMiddleware(), handleChangePassword)
 		group.POST("/logout", requireLoginMiddleware(), handleLogout)
 		group.POST("/checkin", requireLoginMiddleware(), handleCheckin)
+		group.GET("/export", requireLoginMiddleware(), handleExportAccount)
+		group.DELETE("/account", requireLoginMiddleware(), handleDeleteAccount)
 	}
 	billingGroup := rg.Group("/billing")
 	{
