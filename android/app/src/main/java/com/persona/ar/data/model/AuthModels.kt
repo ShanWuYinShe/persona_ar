@@ -41,6 +41,9 @@ data class AuthTokenResponse(
     val account: AuthAccount? = null
 )
 
+/** 注销账号请求：需再次输入密码确认。 */
+data class DeleteAccountRequest(val password: String)
+
 /** 退出登录响应：{status:"ok"}。 */
 data class LogoutResponse(
     val status: String = ""

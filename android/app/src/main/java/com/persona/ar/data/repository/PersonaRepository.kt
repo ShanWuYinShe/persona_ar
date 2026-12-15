@@ -12,7 +12,9 @@ import com.persona.ar.data.model.ChangePasswordRequest
 import com.persona.ar.data.model.CheckinResponse
 import com.persona.ar.data.model.CreatePayOrderRequest
 import com.persona.ar.data.model.CreatePayOrderResponse
+import com.persona.ar.data.model.DeleteAccountRequest
 import com.persona.ar.data.model.LedgerResponse
+import com.persona.ar.data.model.LogoutResponse
 import com.persona.ar.data.model.MembershipPurchaseRequest
 import com.persona.ar.data.model.MembershipPurchaseResponse
 import com.persona.ar.data.model.MembershipResponse
@@ -78,6 +80,14 @@ class PersonaRepository {
     /** 每日签到：成功返回奖励与新余额；409 already_checked_in 走 AuthErrorMapper 的 ALREADY_CHECKED_IN。 */
     suspend fun checkin(): Result<CheckinResponse> =
         authCall { ApiClient.service.checkin() }
+
+    /** 导出本人账号数据 JSON。 */
+    suspend fun exportAccount(): Result<com.google.gson.JsonElement> =
+        authCall { ApiClient.service.exportAccount() }
+
+    /** 注销账号（密码确认）。 */
+    suspend fun deleteAccount(password: String): Result<LogoutResponse> =
+        authCall { ApiClient.service.deleteAccount(DeleteAccountRequest(password)) }
 
     /** 会员状态与套餐；失败按普通账号错误处理。 */
     suspend fun membership(): Result<MembershipResponse> =

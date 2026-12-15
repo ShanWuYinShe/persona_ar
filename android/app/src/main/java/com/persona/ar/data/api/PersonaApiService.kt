@@ -16,6 +16,8 @@ import com.persona.ar.data.model.CreatePayOrderRequest
 import com.persona.ar.data.model.CreatePayOrderResponse
 import com.persona.ar.data.model.ChangePasswordRequest
 import com.persona.ar.data.model.CheckinResponse
+import com.google.gson.JsonElement
+import com.persona.ar.data.model.DeleteAccountRequest
 import com.persona.ar.data.model.LedgerResponse
 import com.persona.ar.data.model.MembershipPurchaseRequest
 import com.persona.ar.data.model.MembershipPurchaseResponse
@@ -41,6 +43,7 @@ import retrofit2.http.Multipart
 import retrofit2.http.POST
 import retrofit2.http.Part
 import retrofit2.http.Path
+import retrofit2.http.HTTP
 import retrofit2.http.Query
 
 interface PersonaApiService {
@@ -71,6 +74,16 @@ interface PersonaApiService {
     /** 每日签到：成功返回奖励与新余额；今日已签返回 409 already_checked_in。 */
     @POST("api/v1/auth/checkin")
     suspend fun checkin(): Response<CheckinResponse>
+
+    /** 导出本人账号数据 JSON（账号资料、会员、签到与账单流水）。 */
+    @GET("api/v1/auth/export")
+    suspend fun exportAccount(): Response<JsonElement>
+
+    /** 注销账号（密码确认）；余额不为 0 或会员有效期内返回 409。 */
+    @HTTP(method = "DELETE", path = "api/v1/auth/account", hasBody = true)
+    suspend fun deleteAccount(
+        @Body request: DeleteAccountRequest
+    ): Response<LogoutResponse>
 
     /** 会员状态与可购套餐。 */
     @GET("api/v1/membership")

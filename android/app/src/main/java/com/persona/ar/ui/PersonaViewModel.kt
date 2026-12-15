@@ -2,6 +2,9 @@ package com.persona.ar.ui
 
 import android.Manifest
 import android.app.Application
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.util.Base64
@@ -1068,6 +1071,64 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
                             authMessage = (e as? AuthException)?.message ?: "兑换失败，请稍后重试"
                         )
                     }
+                }
+            )
+        }
+    }
+
+    /** 导出本人账号数据：成功把 JSON 复制到剪贴板并提示。 */
+    fun exportAccountData() {
+        if (!_uiState.value.isLoggedIn) {
+            notifyLoginRequired()
+            return
+        }
+        _uiState.update { it.copy(authMessage = null, authSuccessMessage = null) }
+        viewModelScope.launch {
+            repository.exportAccount().fold(
+                onSuccess = { json ->
+                    val text = json.toString()
+                    val copied = runCatching {
+                        val cm = getApplication<Application>().getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        cm?.setPrimaryClip(ClipData.newPlainText("persona_ar_account", text))
+                        cm != null
+                    }.getOrDefault(false)
+                    _uiState.update { current ->
+                        current.copy(
+                            authSuccessMessage = if (copied) "账号数据（JSON）已复制到剪贴板，共 " + text.length + " 字符" else "数据已导出，但复制到剪贴板失败"
+                        )
+                    }
+                },
+                onFailure = { e ->
+                    val authError = e as? AuthException
+                    if (authError != null && handleSessionInvalidation(authError)) return@fold
+                    _uiState.update { current -> current.copy(authMessage = authError?.message ?: "导出失败，请稍后重试") }
+                }
+            )
+        }
+    }
+
+    /** 注销账号：密码确认；余额不为 0 或会员有效期内会被服务端拒绝并提示原因。 */
+    fun deleteAccount(password: String) {
+        if (!_uiState.value.isLoggedIn) {
+            notifyLoginRequired()
+            return
+        }
+        val pw = password.trim()
+        if (pw.isEmpty()) {
+            _uiState.update { it.copy(authMessage = "请输入密码确认注销") }
+            return
+        }
+        _uiState.update { it.copy(authMessage = null, authSuccessMessage = null) }
+        viewModelScope.launch {
+            repository.deleteAccount(pw).fold(
+                onSuccess = {
+                    clearAllSessionState()
+                    _uiState.update { current -> current.copy(authSuccessMessage = "账号已注销，感谢使用") }
+                },
+                onFailure = { e ->
+                    val authError = e as? AuthException
+                    if (authError != null && handleSessionInvalidation(authError)) return@fold
+                    _uiState.update { current -> current.copy(authMessage = authError?.message ?: "注销失败，请稍后重试") }
                 }
             )
         }
