@@ -112,6 +112,7 @@ go run ./cmd/server
 - **会员月卡（可选）**：用户在 App 设置页用余额开通/续费 `vip30` 月卡（默认 1000 分/30 天），外部 LLM 调用按 `VIP_DISCOUNT_PERCENT`（默认 50）计费；购买写 `membership_purchase` 流水，后台可赠送会员。配置 `VIP_MONTH_PRICE_FEN`、`VIP_DISCOUNT_PERCENT`；暂不支持自动续费。
 - **数据导出与注销（合规）**：客户端设置页「导出我的数据」复制 JSON 到剪贴板（`GET /api/v1/auth/export`）；「注销账号」需密码确认（`DELETE /api/v1/auth/account`），余额为 0 且无有效会员才可注销，旧 token 立即失效，流水去标识化保留。
 - **多管理员与审计（可选）**：`ADMIN_TOKENS=name:token,name2:token2` 配置具名管理员（`ADMIN_TOKEN` 仍为 `admin`）；充值/设余额/兑换码/封禁/退款/赠送会员写入 `data/billing/admin_audit.jsonl`，后台「操作审计」可查（`GET /api/v1/admin/audit`、`GET /api/v1/admin/me`）。审计不含令牌、密码与兑换码明文。
+- **监控与备份**：`GET /metrics` 输出 Prometheus 文本指标（HTTP 请求计数/耗时、用户数、余额合计、充值合计、会员数、已付订单、运行时长、版本），不含凭据；`deploy/backup.sh` 打包 `deploy/data` 到 `deploy/backups` 并按 `KEEP_DAYS`（默认 14）天轮转，可加 cron：`0 3 * * * /home/workuser/persona_ar/deploy/backup.sh >> /home/workuser/persona_ar/deploy/backups.log 2>&1`。
 - **运营与增长（可选）**：`GET /admin` 提供内嵌管理后台（浏览器输入 `ADMIN_TOKEN`，可查用户/充值/设余额/封禁/兑换码/流水与收入统计）。每日签到与邀请返利金额可用 `CHECKIN_BONUS_FEN`、`INVITE_BONUS_FEN`、`INVITE_WELCOME_FEN` 调整；登录 token 带版本号，改密/登出会吊销旧 token。
 - **健康检查与版本核对**：`GET /healthz` 返回 `status` / `service` / `version` / `build_commit` / `go_version` / `uptime_seconds` / `llm_mode` / `tts_provider` / `asr_provider`；部署后用 `build_commit` 核对线上跑的提交（镜像构建时由 `APP_COMMIT` 注入，`APP_VERSION` 注入版本），`uptime_seconds` 用来看进程是否刚重启。
 - **请求体上限**：`/api/v1` 下 JSON 请求上限默认 8 MiB（`MAX_REQUEST_BYTES`）、ASR 音频上传（`/api/v1/asr/transcribe`）上限 32 MiB（`server/internal/api/body_limit.go`），超限直接回 413。
