@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -17,6 +19,7 @@ import (
 
 	"github.com/ShanWuYinShe/persona_ar/server/internal/api"
 	"github.com/ShanWuYinShe/persona_ar/server/internal/asr"
+	"github.com/ShanWuYinShe/persona_ar/server/internal/billing"
 	"github.com/ShanWuYinShe/persona_ar/server/internal/config"
 	"github.com/ShanWuYinShe/persona_ar/server/internal/llm"
 	"github.com/ShanWuYinShe/persona_ar/server/internal/model"
@@ -24,13 +27,29 @@ import (
 	"github.com/ShanWuYinShe/persona_ar/server/internal/tts"
 )
 
+var (
+	testRouterAccountSeq atomic.Uint64
+	// testRouterAccountID 最近一次 setupTestRouter 自动创建的账号 id（供用例断言数据归属）。
+	testRouterAccountID string
+)
+
 func setupTestRouter() *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	// 测试装配注入：既有用例默认带测试账号登录态过计费闸门；计费专项用例用 setupRawRouter（不注入）验证 401/402。
+	// 对话/记忆按登录账号隔离后，每个测试路由器用独立账号，避免用例间共享对话历史与好感度；余额预充大额防计费闸门。
+	username := fmt.Sprintf("harness_router_%d", testRouterAccountSeq.Add(1))
+	acc, tok, err := billing.DefaultStore.Register(username, "harness-password")
+	if err != nil {
+		panic("创建测试路由器账号失败: " + err.Error())
+	}
+	if _, err := billing.DefaultStore.TopUp(username, 1000000000, "test harness router"); err != nil {
+		panic("测试路由器账号充值失败: " + err.Error())
+	}
+	testRouterAccountID = acc.ID
+	// 测试装配注入：既有用例默认带该路由器账号登录态过计费闸门；计费专项用例用 setupRawRouter（不注入）验证 401/402。
 	r.Use(func(c *gin.Context) {
-		if c.GetHeader("Authorization") == "" && testHarnessToken != "" {
-			c.Request.Header.Set("Authorization", "Bearer "+testHarnessToken)
+		if c.GetHeader("Authorization") == "" && tok != "" {
+			c.Request.Header.Set("Authorization", "Bearer "+tok)
 		}
 		c.Next()
 	})
