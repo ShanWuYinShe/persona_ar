@@ -128,6 +128,7 @@ type Store struct {
 	ledger         []LedgerEntry
 	now            func() time.Time
 	dummyHash      string
+	announcements  []Announcement
 }
 
 // DefaultStore 全局默认存储（HTTP 接口与引擎计费共用同一实例）。
@@ -211,6 +212,7 @@ func (s *Store) codesPath() string    { return filepath.Join(s.dir, "codes.json"
 func (s *Store) ledgerPath() string   { return filepath.Join(s.dir, "ledger.jsonl") }
 
 func (s *Store) load() {
+	s.loadAnnouncementsLocked()
 	if data, err := os.ReadFile(s.accountsPath()); err == nil && len(data) > 0 {
 		var payload struct {
 			Accounts []*Account `json:"accounts"`
