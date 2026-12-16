@@ -27,6 +27,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -43,6 +44,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.persona.ar.ar.CameraXView
+import com.persona.ar.data.model.AnnouncementPolicy
 import com.persona.ar.BuildConfig
 import com.persona.ar.ar.HuaweiAREngineCameraView
 import com.persona.ar.character.Character3DRenderer
@@ -1101,6 +1103,20 @@ fun PersonaMainScreen(
                 onPreviewAction = { action -> viewModel.previewAction(action) },
                 onStand = { viewModel.setSkeletonStance(SkeletonStance.STANDING) },
                 onSit = { viewModel.setSkeletonStance(SkeletonStance.SITTING) }
+            )
+        }
+
+        val visibleAnnouncement = AnnouncementPolicy.nextVisible(uiState.announcements, uiState.dismissedAnnouncementIds)
+        if (visibleAnnouncement != null) {
+            AlertDialog(
+                onDismissRequest = { viewModel.dismissAnnouncement(visibleAnnouncement.id) },
+                title = { Text(text = visibleAnnouncement.title.ifBlank { "公告" }, fontWeight = FontWeight.Bold) },
+                text = { Text(text = visibleAnnouncement.body, fontSize = 14.sp) },
+                confirmButton = {
+                    TextButton(onClick = { viewModel.dismissAnnouncement(visibleAnnouncement.id) }) {
+                        Text("知道了")
+                    }
+                }
             )
         }
 

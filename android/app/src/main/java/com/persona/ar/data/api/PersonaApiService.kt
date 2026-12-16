@@ -1,5 +1,6 @@
 package com.persona.ar.data.api
 
+import com.persona.ar.data.model.AnnouncementsResponse
 import com.persona.ar.data.model.AuthCredentialsRequest
 import com.persona.ar.data.model.AuthMeResponse
 import com.persona.ar.data.model.AuthTokenResponse
@@ -60,6 +61,10 @@ interface PersonaApiService {
 
     @GET("api/v1/auth/me")
     suspend fun authMe(): Response<AuthMeResponse>
+
+    /** 当前生效的运营公告（公开接口）。 */
+    @GET("api/v1/announcements")
+    suspend fun announcements(): Response<AnnouncementsResponse>
 
     /** 修改密码：成功返回新 token，旧 token 同时失效，客户端须用返回 token 续期。 */
     @POST("api/v1/auth/password")
