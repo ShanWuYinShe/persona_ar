@@ -4,6 +4,7 @@ import com.persona.ar.ar.ARSpatialAnchor
 import com.persona.ar.ar.ARTrackingStatus
 import com.persona.ar.character.CharacterVisualState
 import com.persona.ar.character.loader.ModelDownloadState
+import com.persona.ar.data.model.Announcement
 import com.persona.ar.data.model.BubbleDisplayMode
 import com.persona.ar.data.model.ChatMessage
 import com.persona.ar.data.model.MemoryItem
@@ -106,6 +107,9 @@ data class PersonaUiState(
     val membershipDiscountPercent: Int = 100,
     val membershipPlans: List<MembershipPlan> = emptyList(),
     val isMembershipLoading: Boolean = false,
+    // 运营公告：服务端生效列表与本次会话已关闭的公告 id
+    val announcements: List<Announcement> = emptyList(),
+    val dismissedAnnouncementIds: Set<String> = emptySet(),
     val authMessage: String? = null,
     /** 成功类账号提示（签到/改密成功），与红色错误 authMessage 分开渲染。 */
     val authSuccessMessage: String? = null,

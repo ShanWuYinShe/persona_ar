@@ -3,6 +3,7 @@ package com.persona.ar.data.repository
 import android.util.Log
 import com.persona.ar.data.api.ApiClient
 import com.persona.ar.data.api.AuthSupport
+import com.persona.ar.data.model.AnnouncementsResponse
 import com.persona.ar.data.model.AuthCredentialsRequest
 import com.persona.ar.data.model.AuthErrorMapper
 import com.persona.ar.data.model.AuthException
@@ -72,6 +73,10 @@ class PersonaRepository {
         authCall { ApiClient.service.login(AuthCredentialsRequest(username.trim(), password)) }
 
     suspend fun me(): Result<AuthMeResponse> = authCall { ApiClient.service.authMe() }
+
+    /** 当前生效的运营公告（公开接口，不要求登录）。 */
+    suspend fun announcements(): Result<AnnouncementsResponse> =
+        authCall { ApiClient.service.announcements() }
 
     /** 修改密码：成功后由调用方用返回 token 替换本地 token（旧 token 已失效）。 */
     suspend fun changePassword(oldPassword: String, newPassword: String): Result<AuthTokenResponse> =

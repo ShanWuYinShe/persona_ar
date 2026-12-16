@@ -916,6 +916,8 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
                 isAuthLoading = false,
                 authMessage = authMessage,
                 authSuccessMessage = null,
+                announcements = emptyList(),
+                dismissedAnnouncementIds = emptySet(),
                 isLedgerOpen = false,
                 ledgerEntries = emptyList(),
                 ledgerHasMore = false,
@@ -1022,6 +1024,7 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
                         )
                     }
                     persistCurrentSettings()
+                    refreshAnnouncements()
                 },
                 onFailure = { e ->
                     val authError = e as? AuthException
@@ -1034,6 +1037,24 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
                 }
             )
         }
+    }
+
+    /** 拉取当前生效的运营公告；失败静默（非关键路径）。 */
+    fun refreshAnnouncements() {
+        viewModelScope.launch {
+            repository.announcements().fold(
+                onSuccess = { resp ->
+                    _uiState.update { it.copy(announcements = resp.announcements) }
+                },
+                onFailure = { /* 公告失败不打扰用户 */ }
+            )
+        }
+    }
+
+    /** 本次会话关闭公告（同一 id 不再弹出，重启后若服务端仍生效会再次展示）。 */
+    fun dismissAnnouncement(id: String) {
+        if (id.isBlank()) return
+        _uiState.update { it.copy(dismissedAnnouncementIds = it.dismissedAnnouncementIds + id) }
     }
 
     fun redeem(code: String) {
