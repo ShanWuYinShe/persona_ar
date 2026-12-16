@@ -65,6 +65,8 @@ func RegisterRoutes(r *gin.Engine) {
 		apiV1.POST("/voice/interact", chatLimiter.handler(), billingGateMiddleware(), handleVoiceInteract)
 
 		// 3. 触碰互动
+		apiV1.GET("/announcements", handleActiveAnnouncements)
+
 		apiV1.POST("/persona/touch", chatLimiter.handler(), handlePersonaTouch)
 
 		// 4. 角色状态与记忆

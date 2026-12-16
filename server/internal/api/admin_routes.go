@@ -75,6 +75,9 @@ func RegisterAdminRoutes(rg *gin.RouterGroup, svc *pay.Service) {
 		group.GET("/reconciliation", func(c *gin.Context) { handleAdminReconciliation(c, svc) })
 		group.GET("/orders/:order_id", func(c *gin.Context) { handleAdminGetOrder(c, svc) })
 		group.GET("/audit", handleAdminAudit)
+		group.GET("/announcements", handleAdminAnnouncements)
+		group.POST("/announcements", handleAdminCreateAnnouncement)
+		group.DELETE("/announcements/:id", handleAdminDeleteAnnouncement)
 		group.GET("/me", func(c *gin.Context) { handleAdminMe(c) })
 	}
 }
