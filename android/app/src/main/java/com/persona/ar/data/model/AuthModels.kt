@@ -41,8 +41,11 @@ data class AuthTokenResponse(
     val account: AuthAccount? = null
 )
 
-/** 注销账号请求：需再次输入密码确认。 */
-data class DeleteAccountRequest(val password: String)
+/** 注销账号请求：需再次输入密码确认；confirmForfeit 表示已确认放弃剩余余额与会员权益。 */
+data class DeleteAccountRequest(
+    val password: String,
+    @SerializedName("confirm_forfeit") val confirmForfeit: Boolean = false
+)
 
 /** 退出登录响应：{status:"ok"}。 */
 data class LogoutResponse(

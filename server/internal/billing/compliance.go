@@ -16,10 +16,16 @@ var (
 	ErrPasswordIncorrect = errors.New("密码不正确")
 )
 
-// DeleteAccount 校验密码后注销账号：删除账号与登录能力（旧 token 立刻失效）、释放用户名与邀请码；
-// 余额不为 0 或会员仍在有效期内时拒绝，需先消费/退款或等待到期。
-// 财务流水保留但去标识化（username 改为「已注销用户」），不保留可登录的个人资料。
+// DeleteAccount 校验密码后注销账号：仅在余额为 0 且会员不在有效期内时允许（保留旧行为）。
 func (s *Store) DeleteAccount(accountID, password string) error {
+	return s.DeleteAccountWithForfeit(accountID, password, false)
+}
+
+// DeleteAccountWithForfeit 校验密码后注销账号：删除账号与登录能力（旧 token 立刻失效）、释放用户名与邀请码。
+// confirmForfeit 为 true 时即使用户仍有余额或有效会员也继续注销（用户已明确确认放弃剩余权益）；
+// 为 false 时余额不为 0 或会员仍在有效期内则拒绝。
+// 财务流水保留但去标识化（username 改为「已注销用户」），不保留可登录的个人资料。
+func (s *Store) DeleteAccountWithForfeit(accountID, password string, confirmForfeit bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	acc, ok := s.accounts[accountID]
@@ -29,11 +35,13 @@ func (s *Store) DeleteAccount(accountID, password string) error {
 	if bcrypt.CompareHashAndPassword([]byte(acc.PasswordHash), []byte(password)) != nil {
 		return ErrPasswordIncorrect
 	}
-	if acc.BalanceFen != 0 {
-		return ErrBalanceNotZero
-	}
-	if acc.MembershipActive(s.now()) {
-		return ErrActiveMembership
+	if !confirmForfeit {
+		if acc.BalanceFen != 0 {
+			return ErrBalanceNotZero
+		}
+		if acc.MembershipActive(s.now()) {
+			return ErrActiveMembership
+		}
 	}
 	delete(s.accounts, acc.ID)
 	delete(s.byUsername, acc.Username)

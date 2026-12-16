@@ -90,9 +90,9 @@ class PersonaRepository {
     suspend fun exportAccount(): Result<com.google.gson.JsonElement> =
         authCall { ApiClient.service.exportAccount() }
 
-    /** 注销账号（密码确认）。 */
-    suspend fun deleteAccount(password: String): Result<LogoutResponse> =
-        authCall { ApiClient.service.deleteAccount(DeleteAccountRequest(password)) }
+    /** 注销账号（密码确认）；confirmForfeit 表示已确认放弃剩余余额与会员权益。 */
+    suspend fun deleteAccount(password: String, confirmForfeit: Boolean = false): Result<LogoutResponse> =
+        authCall { ApiClient.service.deleteAccount(DeleteAccountRequest(password, confirmForfeit)) }
 
     /** 会员状态与套餐；失败按普通账号错误处理。 */
     suspend fun membership(): Result<MembershipResponse> =

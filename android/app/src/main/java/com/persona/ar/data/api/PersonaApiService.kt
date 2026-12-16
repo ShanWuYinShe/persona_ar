@@ -84,7 +84,7 @@ interface PersonaApiService {
     @GET("api/v1/auth/export")
     suspend fun exportAccount(): Response<JsonElement>
 
-    /** 注销账号（密码确认）；余额不为 0 或会员有效期内返回 409。 */
+    /** 注销账号（密码确认）；余额不为 0 或会员有效期内且未确认放弃时返回 409。 */
     @HTTP(method = "DELETE", path = "api/v1/auth/account", hasBody = true)
     suspend fun deleteAccount(
         @Body request: DeleteAccountRequest
