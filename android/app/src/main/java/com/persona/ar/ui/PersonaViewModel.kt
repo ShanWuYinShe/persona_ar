@@ -1128,8 +1128,8 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    /** 注销账号：密码确认；余额不为 0 或会员有效期内会被服务端拒绝并提示原因。 */
-    fun deleteAccount(password: String) {
+    /** 注销账号：密码确认；仍有余额或会员时需 confirmForfeit=true 明确确认放弃剩余权益。 */
+    fun deleteAccount(password: String, confirmForfeit: Boolean = false) {
         if (!_uiState.value.isLoggedIn) {
             notifyLoginRequired()
             return
@@ -1141,7 +1141,7 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
         }
         _uiState.update { it.copy(authMessage = null, authSuccessMessage = null) }
         viewModelScope.launch {
-            repository.deleteAccount(pw).fold(
+            repository.deleteAccount(pw, confirmForfeit).fold(
                 onSuccess = {
                     clearAllSessionState()
                     _uiState.update { current -> current.copy(authSuccessMessage = "账号已注销，感谢使用") }

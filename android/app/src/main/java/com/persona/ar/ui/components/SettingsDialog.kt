@@ -121,7 +121,7 @@ fun SettingsDialog(
     isMembershipLoading: Boolean = false,
     onPurchaseMembership: (planId: String) -> Unit = {},
     onExportAccount: () -> Unit = {},
-    onDeleteAccount: (password: String) -> Unit = {},
+    onDeleteAccount: (password: String, confirmForfeit: Boolean) -> Unit = { _, _ -> },
     authSuccessMessage: String? = null,
     passwordChangeSuccessCount: Int = 0,
     onLogin: (username: String, password: String) -> Unit = { _, _ -> },
@@ -158,6 +158,7 @@ fun SettingsDialog(
     var showMembershipConfirm by remember { mutableStateOf(false) }
     var showDeleteAccount by remember { mutableStateOf(false) }
     var deleteAccountPassword by remember { mutableStateOf("") }
+    var deleteAccountConfirmForfeit by remember { mutableStateOf(false) }
     var authUsernameInput by remember { mutableStateOf(currentAuthUsername) }
     var authPassword by remember { mutableStateOf("") }
     var showAuthPassword by remember { mutableStateOf(false) }
@@ -816,7 +817,7 @@ fun SettingsDialog(
                                 title = "注销账号",
                                 isSelected = false,
                                 activeColor = Color(0xFFFF5252),
-                                onClick = { deleteAccountPassword = ""; showDeleteAccount = true },
+                                onClick = { deleteAccountPassword = ""; deleteAccountConfirmForfeit = false; showDeleteAccount = true },
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -1269,7 +1270,15 @@ fun SettingsDialog(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("注销后将无法登录此账号，旧登录凭证立即失效，用户名与邀请码会被释放。", fontSize = 12.sp)
-                    Text("余额需为 0 且会员不在有效期内才能注销；账单流水将去标识化保留用于对账。", fontSize = 11.sp, color = Color(0xFF6B587B))
+                    Text("注销后，该账号的长期记忆与各角色聊天历史将被删除且无法恢复；账单流水将去标识化保留用于对账。", fontSize = 11.sp, color = Color(0xFF6B587B))
+                    Text("如账号仍有余额或未到期会员，注销将立即作废这些剩余权益。", fontSize = 11.sp, color = Color(0xFFD32F2F))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = deleteAccountConfirmForfeit,
+                            onCheckedChange = { deleteAccountConfirmForfeit = it }
+                        )
+                        Text("我已知晓并同意放弃剩余余额与会员权益（如有）", fontSize = 11.sp, color = Color(0xFF6B587B))
+                    }
                     OutlinedTextField(
                         value = deleteAccountPassword,
                         onValueChange = { deleteAccountPassword = it },
@@ -1282,8 +1291,8 @@ fun SettingsDialog(
             },
             confirmButton = {
                 TextButton(
-                    enabled = deleteAccountPassword.isNotBlank() && !isAuthLoading,
-                    onClick = { showDeleteAccount = false; onDeleteAccount(deleteAccountPassword) }
+                    enabled = deleteAccountPassword.isNotBlank() && deleteAccountConfirmForfeit && !isAuthLoading,
+                    onClick = { showDeleteAccount = false; onDeleteAccount(deleteAccountPassword, deleteAccountConfirmForfeit) }
                 ) { Text("确认注销", color = Color(0xFFD32F2F), fontWeight = FontWeight.Bold) }
             },
             dismissButton = {

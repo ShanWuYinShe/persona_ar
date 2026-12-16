@@ -8,9 +8,11 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/ShanWuYinShe/persona_ar/server/internal/billing"
+	"github.com/ShanWuYinShe/persona_ar/server/internal/persona"
 )
 
-// handleExportAccount 导出当前登录账号的数据（账号资料、会员、签到与全部账单流水）。
+// handleExportAccount 导出当前登录账号的数据（账号资料、会员、签到、账单流水、
+// 长期记忆与各 persona 的聊天历史/好感度状态）。
 func handleExportAccount(c *gin.Context) {
 	accountID := c.GetString("account_id")
 	acc, ok := billing.DefaultStore.AccountByID(accountID)
@@ -29,34 +31,53 @@ func handleExportAccount(c *gin.Context) {
 			"amount_fen":       todayAmount,
 			"streak":           streak,
 		},
-		"ledger": entries,
+		"ledger":      entries,
+		"memories":    persona.DefaultMemoryManager.GetMemories(accountID, "", 0),
+		"chat_states": persona.DefaultEngine.ExportUserStates(accountID),
 	})
 }
 
-// handleDeleteAccount 注销账号：需密码确认；余额不为 0 或会员有效期内会被拒绝。
+// handleDeleteAccount 注销账号：需密码确认。仍有余额或有效会员时默认拒绝，用户明确确认放弃
+// （confirm_forfeit=true）后仍可注销；成功后清理该用户的长期记忆与对话状态。
 func handleDeleteAccount(c *gin.Context) {
 	var req struct {
-		Password string `json:"password"`
+		Password       string `json:"password"`
+		ConfirmForfeit bool   `json:"confirm_forfeit"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil || req.Password == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"code": "invalid_request", "detail": "请输入密码确认注销"})
 		return
 	}
 	accountID := c.GetString("account_id")
-	err := billing.DefaultStore.DeleteAccount(accountID, req.Password)
+	err := billing.DefaultStore.DeleteAccountWithForfeit(accountID, req.Password, req.ConfirmForfeit)
 	if err != nil {
 		switch {
 		case errors.Is(err, billing.ErrPasswordIncorrect):
 			c.JSON(http.StatusUnauthorized, gin.H{"code": "wrong_password", "detail": "密码不正确"})
 		case errors.Is(err, billing.ErrBalanceNotZero):
 			balance, _ := billing.DefaultStore.Balance(accountID)
-			c.JSON(http.StatusConflict, gin.H{"code": "balance_not_zero", "detail": "注销前请先消费完余额或联系管理员退款", "balance_fen": balance})
+			c.JSON(http.StatusConflict, gin.H{
+				"code": "balance_not_zero", "detail": "账号仍有余额；确认放弃剩余余额后可注销",
+				"balance_fen": balance, "requires_forfeit_confirmation": true,
+			})
 		case errors.Is(err, billing.ErrActiveMembership):
-			c.JSON(http.StatusConflict, gin.H{"code": "active_membership", "detail": "会员有效期内暂不可注销"})
+			info := billing.MembershipInfo{}
+			if acc, ok := billing.DefaultStore.AccountByID(accountID); ok {
+				info = billing.MembershipInfoFor(acc)
+			}
+			c.JSON(http.StatusConflict, gin.H{
+				"code": "active_membership", "detail": "会员仍在有效期内；确认放弃未到期会员权益后可注销",
+				"requires_forfeit_confirmation": true, "membership_active": info.Active, "membership_expires_at": info.ExpiresAt,
+			})
 		default:
 			c.JSON(http.StatusInternalServerError, gin.H{"code": "internal_error", "detail": "注销失败"})
 		}
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"status": "deleted"})
+	// 账号注销后同步清除个人数据，避免残留聊天历史/长期记忆。
+	clearedMemories := persona.DefaultMemoryManager.DeleteUserMemories(accountID)
+	clearedChatStates := persona.DefaultEngine.DeleteUserStates(accountID)
+	c.JSON(http.StatusOK, gin.H{
+		"status": "deleted", "cleared_memories": clearedMemories, "cleared_chat_states": clearedChatStates,
+	})
 }

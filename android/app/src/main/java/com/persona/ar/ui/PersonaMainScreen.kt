@@ -1078,7 +1078,7 @@ fun PersonaMainScreen(
                 onCheckin = { viewModel.checkIn() },
                 onOpenBilling = { viewModel.openBilling() },
                 onExportAccount = { viewModel.exportAccountData() },
-                onDeleteAccount = { password -> viewModel.deleteAccount(password) },
+                onDeleteAccount = { password, confirmForfeit -> viewModel.deleteAccount(password, confirmForfeit) },
                 onChangePassword = { oldPw, newPw -> viewModel.changePassword(oldPw, newPw) },
                 onDismiss = { viewModel.setSettingsOpen(false) },
                 onSelectVoiceMode = { mode -> viewModel.setVoiceMode(mode) },

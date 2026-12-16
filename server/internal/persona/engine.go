@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -378,6 +379,43 @@ func (e *Engine) ResetUserState(userID string) {
 	key := fmt.Sprintf("%s_%s", userID, activePid)
 	delete(e.userStates, key)
 	e.saveToDiskLocked()
+}
+
+// ExportUserStates 返回该用户全部 persona 的对话状态快照（含历史消息），用于账号数据导出；
+// 不创建新状态。按 persona_id 排序保证输出稳定。
+func (e *Engine) ExportUserStates(userID string) []*UserState {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	out := make([]*UserState, 0, 1)
+	for _, st := range e.userStates {
+		if st.UserID == userID {
+			out = append(out, st.clone())
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].PersonaID < out[j].PersonaID })
+	return out
+}
+
+// DeleteUserStates 删除该用户全部 persona 的对话状态与活跃 persona 选择，返回删除的状态数；
+// 账号注销时调用，避免残留聊天历史。
+func (e *Engine) DeleteUserStates(userID string) int {
+	if strings.TrimSpace(userID) == "" {
+		return 0
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	removed := 0
+	for key, st := range e.userStates {
+		if st.UserID == userID {
+			delete(e.userStates, key)
+			removed++
+		}
+	}
+	delete(e.userActivePersona, userID)
+	if removed > 0 {
+		e.saveToDiskLocked()
+	}
+	return removed
 }
 
 func (e *Engine) resolveActivePersona(userID string) PersonaDefinition {

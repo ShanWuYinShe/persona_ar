@@ -171,6 +171,22 @@ func (m *MemoryManager) AddMemory(userID, personaID, content, category string, i
 	return item
 }
 
+// DeleteUserMemories 删除该用户的全部长期记忆（账号注销用），返回删除条数。空 userID 视为无效操作。
+func (m *MemoryManager) DeleteUserMemories(userID string) int {
+	if strings.TrimSpace(userID) == "" {
+		return 0
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := len(m.memories[userID])
+	if n == 0 {
+		return 0
+	}
+	delete(m.memories, userID)
+	m.saveToDiskUnsafe()
+	return n
+}
+
 func (m *MemoryManager) DeleteMemory(userID, memoryID string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
