@@ -68,7 +68,7 @@ func handleContinuousWebSocket(c *gin.Context) {
 		turnWg.Wait()
 	}()
 
-	userID := c.DefaultQuery("user_id", "user_default")
+	userID := wsAccount.ID // 连麦历史/好感度按已登录账号隔离，忽略客户端 user_id
 	queryPid := strings.TrimSpace(c.Query("persona_id"))
 	// 连麦通道的请求级音色：voice 合法时优先，其次注册表人设音色，最后按 gender 取默认（见 persona.resolveRequestVoice）。
 	queryVoice := strings.TrimSpace(c.Query("voice"))

@@ -56,7 +56,7 @@ func chatRateLimiterFromSettings() *chatRateLimiter {
 
 // handler 先读出请求体提取 user_id（并回填，供后续 handler 正常绑定；user_id 只用于限流日志），再按 IP 取令牌。
 // 请求体在此之前已被 LimitRequestBody 包 MaxBytesReader，读失败按超限回 413；
-// user_id 缺失或不可解析时归入默认用户桶（与 handler 的 user_default 默认值一致）。
+// user_id 缺失或不可解析时日志记 user_default；实际用户数据归属由 handler 按登录账号的 account_id 决定。
 func (l *chatRateLimiter) handler() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		userID := "user_default"

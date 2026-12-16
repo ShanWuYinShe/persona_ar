@@ -67,16 +67,16 @@ func RegisterRoutes(r *gin.Engine) {
 		// 3. 触碰互动
 		apiV1.GET("/announcements", handleActiveAnnouncements)
 
-		apiV1.POST("/persona/touch", chatLimiter.handler(), handlePersonaTouch)
+		apiV1.POST("/persona/touch", chatLimiter.handler(), requireLoginMiddleware(), handlePersonaTouch)
 
 		// 4. 角色状态与记忆
-		apiV1.GET("/persona/status", handlePersonaStatus)
+		apiV1.GET("/persona/status", requireLoginMiddleware(), handlePersonaStatus)
 
 		// 5. 切换当前角色伙伴
-		apiV1.POST("/persona/switch", handlePersonaSwitch)
+		apiV1.POST("/persona/switch", requireLoginMiddleware(), handlePersonaSwitch)
 
 		// 6. 重置当前角色记忆与好感
-		apiV1.POST("/persona/reset", handlePersonaReset)
+		apiV1.POST("/persona/reset", requireLoginMiddleware(), handlePersonaReset)
 
 		// 7. 实景多模态视觉交互 (摄像头物理画面交融)
 		apiV1.POST("/vision/interact", chatLimiter.handler(), billingGateMiddleware(), handleVisionInteract)
@@ -130,10 +130,8 @@ func handleChatInteract(c *gin.Context) {
 		return
 	}
 
-	userID := req.UserID
-	if userID == "" {
-		userID = "user_default"
-	}
+	// 引擎用户 id 必须取自已登录账号（billingGateMiddleware 已写入 account_id），忽略客户端 user_id，避免跨账号共享聊天历史与好感度。
+	userID := c.GetString("account_id")
 
 	if messageExceedsLimit(c, req.Message) {
 		return
@@ -156,10 +154,7 @@ func handleVoiceInteract(c *gin.Context) {
 		return
 	}
 
-	userID := req.UserID
-	if userID == "" {
-		userID = "user_default"
-	}
+	userID := c.GetString("account_id") // 取自登录上下文，忽略客户端 user_id
 
 	msg := "指挥官在吗？"
 	if req.TextPrompt != nil && *req.TextPrompt != "" {
@@ -189,10 +184,7 @@ func handlePersonaTouch(c *gin.Context) {
 		return
 	}
 
-	userID := req.UserID
-	if userID == "" {
-		userID = "user_default"
-	}
+	userID := c.GetString("account_id") // 取自登录上下文，忽略客户端 user_id
 
 	resp, err := persona.DefaultEngine.TouchWithPersonaVoice(userID, req.PersonaID, req.Voice, req.Gender, req.PersonaName, req.PersonaDesc, req.Part)
 	if err != nil {
@@ -204,7 +196,7 @@ func handlePersonaTouch(c *gin.Context) {
 }
 
 func handlePersonaStatus(c *gin.Context) {
-	userID := c.DefaultQuery("user_id", "user_default")
+	userID := c.GetString("account_id") // 取自登录上下文，忽略客户端 user_id
 	activePid := c.Query("persona_id")
 	if activePid == "" {
 		activePid = persona.DefaultEngine.GetActivePersonaID(userID)
@@ -249,10 +241,7 @@ func handlePersonaSwitch(c *gin.Context) {
 		return
 	}
 
-	userID := req.UserID
-	if userID == "" {
-		userID = "user_default"
-	}
+	userID := c.GetString("account_id") // 取自登录上下文，忽略客户端 user_id
 
 	if persona.DefaultEngine.SwitchUserPersona(userID, req.PersonaID) {
 		c.JSON(http.StatusOK, gin.H{
@@ -265,7 +254,7 @@ func handlePersonaSwitch(c *gin.Context) {
 }
 
 func handlePersonaReset(c *gin.Context) {
-	userID := c.DefaultQuery("user_id", "user_default")
+	userID := c.GetString("account_id") // 取自登录上下文，忽略客户端 user_id
 	persona.DefaultEngine.ResetUserState(userID)
 
 	c.JSON(http.StatusOK, gin.H{
@@ -281,10 +270,7 @@ func handleVisionInteract(c *gin.Context) {
 		return
 	}
 
-	userID := req.UserID
-	if userID == "" {
-		userID = "user_default"
-	}
+	userID := c.GetString("account_id") // 取自登录上下文，忽略客户端 user_id
 
 	if messageExceedsLimit(c, req.Message) {
 		return

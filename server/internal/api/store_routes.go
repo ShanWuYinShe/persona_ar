@@ -106,9 +106,9 @@ func RegisterStoreRoutes(rg *gin.RouterGroup) {
 	rg.GET("/store/models", handleGetStoreModels)
 	rg.GET("/store/models/:id", handleGetStoreModelByID)
 	rg.POST("/store/models/publish", handlePublishStoreModel)
-	rg.GET("/persona/memories", handleGetMemories)
-	rg.POST("/persona/memories", handleCreateMemory)
-	rg.DELETE("/persona/memories/:id", handleDeleteMemory)
+	rg.GET("/persona/memories", requireLoginMiddleware(), handleGetMemories)
+	rg.POST("/persona/memories", requireLoginMiddleware(), handleCreateMemory)
+	rg.DELETE("/persona/memories/:id", requireLoginMiddleware(), handleDeleteMemory)
 }
 
 func handleGetStoreModels(c *gin.Context) {
@@ -172,7 +172,7 @@ func handlePublishStoreModel(c *gin.Context) {
 }
 
 func handleGetMemories(c *gin.Context) {
-	userID := c.DefaultQuery("user_id", "user_default")
+	userID := c.GetString("account_id") // 取自登录上下文，忽略客户端 user_id
 	personaID := c.Query("persona_id")
 
 	memories := persona.DefaultMemoryManager.GetMemories(userID, personaID, 20)
@@ -186,10 +186,7 @@ func handleCreateMemory(c *gin.Context) {
 		return
 	}
 
-	userID := req.UserID
-	if userID == "" {
-		userID = "user_default"
-	}
+	userID := c.GetString("account_id") // 取自登录上下文，忽略客户端 user_id
 	personaID := req.PersonaID
 	if personaID == "" {
 		personaID = "hoshino"
@@ -209,7 +206,7 @@ func handleCreateMemory(c *gin.Context) {
 
 func handleDeleteMemory(c *gin.Context) {
 	id := c.Param("id")
-	userID := c.DefaultQuery("user_id", "user_default")
+	userID := c.GetString("account_id") // 取自登录上下文，忽略客户端 user_id
 
 	if persona.DefaultMemoryManager.DeleteMemory(userID, id) {
 		c.JSON(http.StatusOK, gin.H{"status": "ok", "deleted_id": id})

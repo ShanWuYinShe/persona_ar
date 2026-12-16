@@ -172,8 +172,11 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
         setupModelManager()
         viewModelScope.launch { modelManager.refreshRemoteCatalog() }
         observeServerReachability()
-        loadInitialStatus()
-        loadMemories()
+        // 对话状态/记忆接口已按登录账号鉴权：未登录不触发 401 请求，登录成功后再加载。
+        if (_uiState.value.isLoggedIn) {
+            loadInitialStatus()
+            loadMemories()
+        }
         refreshAuthMe()
     }
 
@@ -733,6 +736,7 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun loadInitialStatus() {
+        if (!_uiState.value.isLoggedIn) return
         viewModelScope.launch {
             val currentActive = modelManager.activeModel.value
             // 确保服务端切换至本地持久化的当前伙伴
@@ -984,6 +988,9 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
                     persistCurrentSettings()
                     // 登录/注册响应的 account 可能不带邀请码与签到状态，紧接着用 /auth/me 补齐
                     refreshAuthMe()
+                    // 对话状态、好感度与记忆按账号隔离，登录后重新加载该账号的数据。
+                    loadInitialStatus()
+                    loadMemories()
                 },
                 onFailure = { e ->
                     val authError = e as? AuthException
@@ -1161,6 +1168,15 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
             repository.logoutOnServer()
             resetAuthPrompt()
             clearAllSessionState()
+            // 清除上一账号在界面上的对话内容/好感与回忆，避免换号登录时短暂泄露。
+            _uiState.update {
+                it.copy(
+                    messages = emptyList(),
+                    personaStatus = null,
+                    memories = emptyList(),
+                    isMemoryNotebookOpen = false
+                )
+            }
         }
     }
 
@@ -2782,6 +2798,10 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun loadMemories() {
+        if (!_uiState.value.isLoggedIn) {
+            _uiState.update { it.copy(isMemoryLoading = false) }
+            return
+        }
         val activePersonaId = modelManager.activeModel.value.id
         viewModelScope.launch {
             _uiState.update { it.copy(isMemoryLoading = true) }
