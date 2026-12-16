@@ -325,7 +325,8 @@ func TestMemoryEmptyJSONAndUniqueIDs(t *testing.T) {
 
 func TestHealthzMetadataAndRealStatusMemories(t *testing.T) {
 	r := setupTestRouter()
-	uid := "status_real_mem_user"
+	// 状态接口按登录账号归属数据：记忆必须写到本次路由器的测试账号 id 下。
+	uid := testRouterAccountID
 	persona.DefaultMemoryManager.AddMemory(uid, "hoshino", "在窗边一起看过晚霞", persona.MemoryCategorySharedMoment, 5)
 
 	wHealth := httptest.NewRecorder()
