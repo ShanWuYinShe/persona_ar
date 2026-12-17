@@ -8,13 +8,13 @@
 - 它应当是「支付网关 + 支付订单/退款账本」，**不要**把 persona_ar 的账户余额、会员权益、LLM 扣费这类业务账放进支付中心。各项目自己的用户账户与权益留在各自业务侧。
 - 如果只有同团队的一两个 Go 项目，可以先抽共享库/模块；按「很多项目都会用」的场景，独立服务更省重复建设（渠道证书、回调域名、验签、重试、对账都只做一份），代价是多一个服务与数据库的运维成本。
 - **资金/合规前提**：如果多个经营主体共用同一个商户号收款再结算给各项目，可能涉及「二清」/代收代付等合规风险。推荐**每个项目/经营主体使用自己的商户号与渠道配置**，支付中心只负责技术路由、订单记录与对账，资金由渠道直接结算到对应商户。是否需要分账、同一主体多产品如何归集，须由财务/法务确认。
-- 支付中心与业务系统之间**不要做跨服务同步事务**。推荐：支付中心在本地事务内落状态 + outbox 事件，再以至少一次（at-least-once）签名 Webhook 通知项目；项目侧按事件/订单幂等处理。对应的入账幂等契约已在 persona_ar 落地（`billing.CreditPaymentRecharge`）。
+- 支付中心与业务系统之间**不要做跨服务同步事务**。推荐：支付中心在本地事务内落状态 + outbox 事件，再以至少一次（at-least-once）签名 Webhook 通知项目；项目侧按事件/订单幂等处理。对应的入账/退款幂等契约已在 persona_ar 落地（`billing.CreditPaymentRecharge`、`billing.DebitPaymentRefund`）。
 
 ## 2. 现状（persona_ar）
 
 - `server/internal/pay` 已有可复用的支付内核：微信/支付宝/Mock 的 `Provider` / `RefundProvider`、渠道通知解析与验签、订单状态机（pending/paid/closed/failed）、退款状态机（processing/success/failed）、对账汇总与单测。当前持久化是 `orders.json` 文件 Store。
 - Phase 1 已抽出 `pay.Backend` 接口，并在 `internal/pgstore` 提供 Postgres 订单/退款实现（行锁事务、支付确认幂等、退款防超退/重复结算），但尚未接线 `pay.Service`，线上仍走文件 Store。
-- 账户、余额、流水、会员、签到、兑换码都在 `internal/billing`；Postgres 实现位于 `internal/pgstore`。支付充值入账已有幂等契约 `CreditPaymentRecharge(requestID, accountID, amountFen, note)`：同一 `request_id` 只入账一次，冲突参数返回 `ErrIdempotencyConflict`。
+- 账户、余额、流水、会员、签到、兑换码都在 `internal/billing`；Postgres 实现位于 `internal/pgstore`。支付入账/退款已有幂等契约：`CreditPaymentRecharge(requestID, accountID, amountFen, note)` 与 `DebitPaymentRefund(requestID, accountID, amountFen, note)`，同一 `request_id` 只生效一次，冲突参数返回 `ErrIdempotencyConflict`；对应 `ledger` 的 `payment_recharge` / `payment_refund` 部分唯一索引。
 - persona_ar 的业务余额来自支付成功事件后的业务入账；支付中心不应直接改 `accounts` / `ledger` 等业务表。
 
 ## 3. 共享形态对比
@@ -112,7 +112,7 @@
 1. 业务侧（persona_ar）创建本地充值意图/订单（`account_id`、金额、本地单号、状态待支付），调用支付中心 `POST /payment-orders`，用本地单号作 `out_trade_no` 保存 `pay_url`。
 2. 用户支付 → 渠道通知 → 支付中心锁单、验签/核对金额、置 `paid`、写 outbox；同一通知/重复回调幂等。
 3. 支付中心异步 Webhook `payment.succeeded` → persona_ar 验签/时间窗 → 按 `out_trade_no` 找本地订单 → 核对金额与归属 → 调用 `billing.CreditPaymentRecharge(event_id, account_id, amount_fen, note)` 幂等入账 → 标记本地已到账。重复事件返回 `credited=false`，不会重复加余额；入账失败返回非 2xx 让支付中心重试。
-4. 退款：persona_ar 校验账户余额/业务规则后调用支付中心退款 API；支付中心完成渠道退款后发 `refund.succeeded` → persona_ar 必须**幂等扣回**本地余额并写退款流水。当前 `billing` 已有 `CreditPaymentRecharge`；仍需补齐对称的幂等退款扣款契约（如 `DebitPaymentRefund(request_id, ...)`），并明确「余额不足/已被消费」时退款前置冻结或拒绝策略。
+4. 退款：persona_ar 校验账户余额/业务规则后调用支付中心退款 API；支付中心完成渠道退款后发 `refund.succeeded` → persona_ar 用 `billing.DebitPaymentRefund(event_id, account_id, amount_fen, note)` **幂等扣回**本地余额并写退款流水。`DebitPaymentRefund` 余额不足时返回 `ErrInsufficientBalance` 且不占用 request_id；项目侧仍需明确「余额不足/已被消费」时的退款前置冻结或拒绝策略（例如余额不足则不允许发起退款）。
 5. 对账：每日用支付中心按 app 汇总的已付/已退金额，对照业务侧充值/退款流水（如 persona_ar 的 `LedgerDaySums`）；差异告警人工核查。
 
 失败模式：重复事件靠幂等键与唯一约束；丢事件靠重试 + 主动查询/轮询补偿；乱序靠状态单调与查单；业务侧长时间不可用由支付中心保留事件并重放；不可用期间订单状态仍以支付中心为准。
@@ -122,7 +122,7 @@
 - persona_ar 保留本地充值意图/本地订单（含 `out_trade_no`、账号、金额、状态、支付中心订单号），用于账号映射、客服查询与对账；支付成功以支付中心事件+幂等入账落地。
 - 现有 `internal/pay` 的渠道适配、订单/退款状态机、PG 存储实现迁入支付中心；persona_ar 不再持有渠道证书或接收渠道回调。
 - 现有 `api/pay_routes.go` 改为调用支付中心客户端；`pay.Service` 本地实现只在迁移期作为回退开关。
-- 当前 `billing.CreditPaymentRecharge(requestID, accountID, amountFen, note)` 可直接作为支付成功事件消费入口（同一 `request_id` 只入账一次，参数冲突返回 `ErrIdempotencyConflict`）。
+- `billing.CreditPaymentRecharge(requestID, accountID, amountFen, note)` 可直接作为支付成功事件消费入口，`billing.DebitPaymentRefund(requestID, accountID, amountFen, note)` 作为退款成功事件消费入口（同一 `request_id` 只生效一次，参数冲突返回 `ErrIdempotencyConflict`）。
 - 迁移前未完成的旧订单：保留旧链路直到终态/过期；历史订单归档查询；新订单切到支付中心。切换前先双跑对账。
 
 ## 8. 安全与合规要点
@@ -143,13 +143,13 @@
 
 ## 10. 从 persona_ar 抽取的实施路线
 
-1. **准备（当前 Phase 1 范围内）**：完成 persona_ar 剩余存储迁移/幂等契约（已具备支付充值幂等；补退款幂等扣款）；不把 persona_ar 的余额/会员与支付订单强行同库同事务。
+1. **准备（当前 Phase 1 范围内）**：完成 persona_ar 剩余存储迁移/幂等契约（支付充值幂等与退款幂等扣款均已具备）；不把 persona_ar 的余额/会员与支付订单强行同库同事务。
 2. **支付中心 MVP**：新建独立仓库/模块（Go + Postgres），迁移 `internal/pay` 渠道适配器、订单/退款状态机、迁移脚本与测试；新增 app/channel 配置、API 鉴权、幂等下单/退款、回调验签、outbox + Webhook 投递重试、最小管理 API（查单/退款/重放）。
 3. **persona_ar 接入**：实现支付中心客户端；本地充值意图 ↔ 支付中心 `out_trade_no` 映射；Webhook 验签 + `CreditPaymentRecharge` 幂等入账；退款 API + 幂等扣款事件；灰度开关按账号/比例切流，与现有内嵌 pay 双跑对账。
 4. **其他项目接入**：提供轻量 SDK（先 Go，HTTP/OpenAPI 可生成其他语言客户端）；每个项目注册 app、配置自己的商户号/回调 URL/Webhook secret；统一回调域名与证书。
 5. **收敛**：双跑确认无差异后下线 persona_ar 内嵌渠道依赖，保留本地充值映射/客服查询与对账数据；历史文件订单归档；旧未完成订单走旧链路或人工处理完毕。
 
-可复用：`Provider`/`RefundProvider` 接口与微信/支付宝/Mock 实现、通知解析与验签、订单/退款状态机与已有 Postgres 实现/集成测试、`CreditPaymentRecharge` 幂等入账契约。需要重做：多租户 app/channel 模型与鉴权、对外 API、outbox/webhook、管理后台、对账任务、独立部署与监控。
+可复用：`Provider`/`RefundProvider` 接口与微信/支付宝/Mock 实现、通知解析与验签、订单/退款状态机与已有 Postgres 实现/集成测试、`CreditPaymentRecharge` / `DebitPaymentRefund` 幂等契约。需要重做：多租户 app/channel 模型与鉴权、对外 API、outbox/webhook、管理后台、对账任务、独立部署与监控。
 
 ## 11. 需要你确认的决策
 
