@@ -1,0 +1,184 @@
+# 多实例共享存储与部署评估
+
+> 状态：设计评估 / 迁移路线，未实施代码改动。
+
+## 结论
+
+- 当前 `persona-brain` 是**单活架构**：业务数据是 `deploy/data` 下的 JSON/JSONL 文件，限流、LLM 日配额、Space 房间和指标都在进程内存里。
+- 在共享存储改造完成前，**不要**把 `persona-brain` 扩成多副本或给 nginx 配多个上游：atomic rename 只能防单个文件写坏，防不了跨进程的读-改-写丢失与重复扣费。
+- 如果确实需要水平扩展，推荐目标：**Postgres（权威、可事务的业务数据）+ Redis（限流/配额/Space 协同）+ 可选共享 TTS 缓存**；按第 5 节分期迁移。
+
+## 1. 当前状态（按代码与线上部署核对）
+
+### 1.1 部署拓扑
+
+- `deploy/docker-compose.yml`：单个 `persona-brain` 容器 + 单个 `nginx`（edge/ipvlan 网络），数据通过 `./data:/app/data`、`./secrets:/run/secrets:ro` 绑定挂载。
+- `persona-brain` 固定 `container_name: persona_ar_brain`，限制 1 CPU / 512M；compose 里的 `deploy:` 只声明资源上限，没有副本数。
+- nginx 用变量形式的单上游 `persona-brain:8000`（`deploy/nginx/default.conf.template`）；扩副本需要同时改 nginx 负载均衡与 compose 服务名/副本模型。
+- `/metrics`、`/healthz` 都是单进程视图；`deploy/backup.sh` 打包整个 `deploy/data`（需自行加 cron）。
+
+### 1.2 持久化数据（均位于 `deploy/data`，由单进程互斥锁保护）
+
+| 文件 | 归属 | 写入方式 | 说明 |
+| --- | --- | --- | --- |
+| `billing/accounts.json` | `billing.Store` | 内存 map 修改后全量 JSON，tmp + rename | 账号、余额、会员、token 版本等 |
+| `billing/codes.json` | `billing.Store` | 全量 JSON，tmp + rename | 一次性兑换码与核销人 |
+| `billing/orders.json` | `pay.Store` | 全量 JSON，tmp + rename | 充值订单、退款记录 |
+| `billing/ledger.jsonl` | `billing.Store` | 逐条追加写 + `Sync`；注销去标识化时全量重写 | 余额变化、充值、消费、退款流水 |
+| `billing/admin_audit.jsonl` | `billing.Store` | 追加写 | 管理员操作审计 |
+| `billing/announcements.json` | `billing.Store` | 全量 JSON，tmp + rename | 运营公告 |
+| `billing/auth_secret` | `billing.Store` | 首次生成落盘 | 未配置 `AUTH_SECRET` 时的兜底；生产用环境变量 |
+| `memories.json` | `persona.MemoryManager` | 内存 `map[userID][]MemoryItem` 变化后全量重写 | 长期记忆 |
+| `user_states.json` | `persona.Engine` | 内存 `map[userID_personaID]*UserState` 全量重写 | 好感度、心情、对话次数、最近历史消息 |
+| `tts_cache/v2/...` | `tts.Synthesizer` | 内容寻址临时文件 + rename | 可重建的音频缓存 |
+
+这些文件的并发安全都依赖**进程内** `sync.Mutex/RWMutex`。跨进程时：没有文件锁、没有事务、没有 CAS；两个实例各自 READ-MODIFY-WRITE 后 `rename`，后写覆盖先写。
+
+### 1.3 进程内状态（没有跨实例共享）
+
+- **限流桶**：`api/ratelimit.go` 的 IP 令牌桶、`api/chat_ratelimit.go` 的聊天/认证令牌桶，均在进程内 map。
+- **LLM 日配额**：`llm/quota.go` 的每账号 + 全局每日调用计数在内存里、按 UTC 日重置；代码注释已说明多实例各算各的。
+- **Space 房间**：`space.Hub` 的 `rooms`/`codes`/`participants`/`sessions`、战斗状态与 WebSocket 连接都在进程内，只向本实例持有的连接广播；单替身 409 校验也只看本实例。
+- **指标与运行信息**：`metrics` 注册表、`uptime_seconds`、`serviceStartedAt` 为进程本地；`/metrics` 需按实例分别抓取汇总。
+- **配置**：LLM 供应商配置在 `llm.Manager` 内存；运行配置来自环境变量/启动加载。
+
+### 1.4 如果现在直接起两个实例会怎样
+
+- **资金/权益丢失**：并发充值、兑换、购买会员、退款分别修改同一 JSON，后写覆盖；余额与流水不一致。
+- **重复兑换/重复扣费/超卖**：兑换码可被两个实例同时核销；同一账号的余额在两边都通过校验后分别扣减；退款可重复退。
+- **支付回调竞争**：同一订单通知落到两个实例时，订单状态机各自读写同一 `orders.json`，可能重复入账或丢状态。
+- **Space 分裂**：同一房间码在 A 创建的成员，B 上看不见；跨实例不能互相广播位姿/互动，单替身约束失效。
+- **限额失效**：IP 限流、LLM 每日配额约放大 N 倍。
+- **排障复杂**：日志与指标分散，备份 tar 多写者下无一致快照。
+
+### 1.5 已具备的配套
+
+- `/metrics` 与 `/healthz` 可用于单实例监控；`deploy/backup.sh` 提供数据备份基础。
+- 对话/记忆/好感度已按登录账号 id 隔离（2026-12 合规修复），数据可按账号分区，便于后续导入数据库。
+
+## 2. 方案对比
+
+| 方案 | 说明 | 结论 |
+| --- | --- | --- |
+| **A. Postgres + Redis** | 业务事实进 Postgres，事务/唯一约束/行锁解决扣费与幂等；Redis 放限流、配额、Space 房间与 pub/sub | **推荐**；一次性改造量最大，但语义正确、可回滚 |
+| B. SQLite（本地或共享卷） | 本地 SQLite 仍是单写者单节点；共享 NFS/WAL 的锁语义不可靠，易损坏 | 否；不解决水平扩展，还多一次迁移 |
+| C. Redis 作为主存储 | Redis 做账本/流水，持久化与事务不满足资金数据要求 | 否；只能做缓存/临时状态 |
+| D. 主备 + 选主（本地盘） | leader 持锁写，备机回放；或共享盘主备切换 | 否；只解决高可用不解决水平扩展，仍需共享数据/选主，复杂度不低 |
+| E. 托管 Postgres + 托管 Redis | 架构同 A，运维外包/付费 | 备选；若未来上云可把 A 的组件换成托管服务 |
+
+## 3. 目标架构（方案 A）
+
+```text
+客户端 / App
+   │ HTTPS / WSS
+   ▼
+nginx（TLS、多上游负载均衡）
+   │
+   ├──────────────┬──────────────┐
+   ▼              ▼              ▼
+persona-brain × N（无状态实例）
+   │              │              │
+   ▼              ▼              ▼
+Postgres       Redis        共享缓存（可选）
+账号/订单/流水  限流/LLM日配额   TTS 音频
+公告/记忆/状态  Space 房间/广播
+```
+
+- **Postgres 是唯一权威**：账号、兑换码、订单、流水、审计、公告、记忆、聊天状态。
+- **Redis 仅放可丢失/可重建的共享状态**：令牌桶、每日配额计数、Space 房间与在线状态、跨实例广播。
+- **TTS 缓存**可保留每实例本地（缓存 miss 只是重新合成）或放对象存储；不属于资金/账号事实。
+- 实例本身无状态，会话认证仍按 token + `accounts.token_version` 校验，无需 sticky session。
+
+### 3.1 Postgres 表草案
+
+| 表 | 关键列 / 约束 | 来源 |
+| --- | --- | --- |
+| `accounts` | `id` PK、`username` UNIQUE、`password_hash`、`balance_fen`、`membership_*`、`token_version`、`banned`、邀请码与邀请人、时间戳 | `accounts.json` |
+| `redeem_codes` | `code` PK、`amount_fen`、`created_by`、`redeemed_by`、`redeemed_at` | `codes.json` |
+| `orders` | `id` PK、`account_id`、`amount_fen`、`provider`、`status`、`refunded_fen`、`channel_txn_id`、时间戳；渠道流水号建唯一索引（按渠道） | `orders.json` |
+| `refunds` | 或 JSONB 随订单；建议独立表带 `order_id`、`refund_id`、金额、原因、状态、时间 | `orders.json` |
+| `ledger` | `id` 自增、`ts`、`account_id`、`type`、`delta_fen`、`cost_fen`、`balance_after`、`note`；索引 `(account_id, ts DESC)` | `ledger.jsonl` |
+| `admin_audit` | `id` 自增、`ts`、`actor`、`action`、`target`、`detail` | `admin_audit.jsonl` |
+| `announcements` | `id` PK、`title`、`body`、`starts_at`、`ends_at`、`created_at`、`created_by` | `announcements.json` |
+| `memories` | `id` PK、`user_id`、`persona_id`、`category`、`content`、`importance`、`ts`；索引 `(user_id, persona_id)` | `memories.json` |
+| `user_states` | PK `(user_id, persona_id)`、`affinity`、`mood`、`dialogue_count`、`history` JSONB、`updated_at` | `user_states.json` |
+| `user_active_persona` | `user_id` PK、`persona_id` | 同上 |
+
+金额统一用 `bigint` 分；时间用 `timestamptz`；`history` 仅保留每状态最近消息（客户端上限 40 条），用 JSONB 避免过度拆表。
+
+### 3.2 必须放进事务/约束的关键路径
+
+| 场景 | 数据库保证 |
+| --- | --- |
+| 兑换码 | 单条 `UPDATE redeem_codes SET redeemed_by=$acct, redeemed_at=now() WHERE code=$code AND redeemed_by IS NULL RETURNING amount_fen`；余额增加、流水插入同事务 |
+| 对话/购买扣费 | 事务内锁定账号行（`SELECT ... FOR UPDATE` 或条件 `UPDATE` 带 `balance_fen >= cost`），写流水与余额在同一事务 |
+| 充值/支付回调 | 订单状态迁移带 `WHERE status = 'pending'`（受影响行数为 0 即幂等返回）；渠道交易号唯一约束；入账与订单更新同事务 |
+| 退款 | 锁订单，校验 `amount_fen - refunded_fen >= 本次退款`，更新 `refunded_fen`、扣余额、写流水同一事务 |
+| 会员购买/赠送 | 权益天数计算与余额/流水在同一事务，避免并发续费丢天数 |
+| 账号注销 | 事务内删除账号、记忆、聊天状态、活跃角色，流水去标识化（`username` 置「已注销用户」）；数据量大时可改为后台任务，但账号立即失效 |
+| 每日签到/邀请 | 用唯一约束或行锁保证同日不重复领取；邀请双方奖励同事务发放 |
+
+### 3.3 代码改造边界
+
+- 在 `billing.Store`、`pay.Store`、`persona.MemoryManager`、`persona.Engine` 现有方法上抽仓储接口；Postgres 实现保持当前方法签名与错误语义，handler 改动尽量小。
+- 新增版本化 SQL 迁移（启动时自动迁移或独立 migrate 命令）；测试用 Postgres 服务容器跑真实事务测试，文件实现保留作单机回退。
+- 通过 `STORAGE_BACKEND=file|postgres` 之类的开关切换，切换前不改线上行为；稳定后再删旧文件写路径。
+- 上线前用两份实现跑同一组接口契约测试与并发测试；余额守恒校验：`sum(accounts.balance_fen)` 与累计流水对照。
+
+## 4. 进程内状态的共享化
+
+| 状态 | 方案 |
+| --- | --- |
+| IP/聊天/认证限流 | Redis 原子计数或 token bucket（Lua），key 含 IP/接口；超限返回 429/Retry-After 不变 |
+| LLM 每日配额 | Redis 按 UTC 日期的 per-account/global 计数（原子脚本同时判两级），带过期；或从 Postgres 流水/调用表派生。当前 `llm/quota.go` 的内存计数在多副本下等于额度 ×N |
+| Space 房间 | Redis Hash 存房间/成员/校准/战斗状态，成员心跳 TTL；跨实例广播用 Pub/Sub（每实例订阅房间频道，向本实例 WS 连接下发）；单实例可保留现有 Hub 实现 |
+| 指标 | 每实例暴露 `/metrics`，Prometheus 按服务发现或静态多 target 抓取；无需共享 |
+| 配置 | 环境变量/启动配置即可；热更新的 LLM 配置如需跨实例一致可放数据库并通知 |
+
+## 5. 分期迁移与验收
+
+### Phase 0：保持单副本（当前）
+
+- 部署说明明确单副本限制；不要给 compose/nginx 加副本。继续用 `/metrics` + `backup.sh` 观察是否真的需要扩展。
+- 何时启动迁移：单实例 CPU/内存持续接近上限（当前限制 1 CPU/512M）、需要滚动发布零停机、或需要多节点容灾/多地域接入。
+
+### Phase 1：仓储层 + Postgres 双实现
+
+- 抽接口、写迁移与 Postgres 实现、契约/并发测试；不改线上。
+- 验收：文件实现与 Postgres 实现跑同一套 API 测试；并发兑换/扣费/退款/回调测试全绿。
+
+### Phase 2：Redis 共享状态
+
+- 限流、LLM 配额、Space 房间/广播迁移到 Redis；保留单实例本地回退。
+- 验收：两个实例共享限流与配额；房间内 A/B 分别连不同实例可互见、位姿广播与互动正常。
+
+### Phase 3：切换（维护窗口）
+
+- 停写/短暂维护窗口 → 备份 `deploy/data` → 导入脚本迁移 JSON/JSONL → 校验（账号数、余额合计、流水条数、订单状态）→ 设置 `STORAGE_BACKEND`/Redis 地址 → 启动 2 个实例并加 nginx 多上游 → 冒烟与对账。
+- 回滚：保留文件数据与旧镜像；若切换后发现异常，停新实例、切回文件后端（切换后新写入的数据需按切换方案处理，因此窗口内应避免新写入或设计双写）。
+
+### Phase 4：下线旧文件写路径
+
+- 稳定运行并完成一次全量对账后移除 file 写实现与迁移脚本的在线入口。
+
+### 验收清单（多实例完成标准）
+
+- 2 个实例同时在线，杀掉任一实例无数据丢失、无重复入账；
+- 并发兑换/充值/退款/购买/聊天扣费余额守恒，同一支付通知重复投递只入账一次；
+- 同一 Space 房间成员跨实例可见、位姿/互动/战斗同步，单替身 409 跨实例有效；
+- 全局限流/LLM 配额不被副本数放大；
+- 数据迁移前后账号数、余额合计、流水条数、已付订单金额一致，且回滚方案演练通过。
+
+## 6. 待决策
+
+- Postgres/Redis 部署位置：本机已有其他项目使用的 Postgres/Redis 容器，但跨项目复用涉及资源隔离、凭据与备份策略，需单独评审；倾向独立数据库/实例或托管服务。
+- 数据迁移可接受的停机/维护窗口与备份保留策略；
+- 是否需要先做只读副本/主备高可用（与水平扩展不同的问题）；
+- 预算与运维归属。
+
+## 7. 复核方法
+
+- 持久化文件：`ls deploy/data deploy/data/billing`；计费路径定义见 `server/internal/billing/billing.go`、`pay.go`、`announcements.go`、`audit.go`。
+- 内存状态：`server/internal/api/ratelimit.go`、`chat_ratelimit.go`、`server/internal/llm/quota.go`、`server/internal/space/hub.go`、`server/internal/metrics/metrics.go`。
+- 单实例拓扑：`grep -n 'container_name\|proxy_pass\|upstream' deploy/docker-compose.yml deploy/nginx/default.conf.template`。
+- 指标由 `GET /metrics` 提供；备份由 `deploy/backup.sh` 提供。

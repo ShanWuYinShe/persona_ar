@@ -15,8 +15,8 @@ type quotaEntry struct {
 
 // dailyCallQuota 每用户每日 + 全局每日两级外部 LLM 调用配额（内存实现）：
 // 进程重启清零，按 UTC 日自然重置；多实例部署时各实例独立计数，接受其近似性。
-// per-user 配额防单个用户烧钱，全局配额是最终成本闸门——客户端随机换 user_id
-// 可以绕过前者，但绕不过后者。
+// per-user 配额防单个账号烧钱（userID 为登录账号 id，客户端传的 user_id 不再生效），
+// 全局配额是最终成本闸门；多实例各实例独立计数，共享配额见 docs/architecture/multi-instance.md。
 type dailyCallQuota struct {
 	mu     sync.Mutex
 	counts map[string]*quotaEntry
