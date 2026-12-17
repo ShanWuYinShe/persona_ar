@@ -241,7 +241,7 @@ type CreditFunc func(accountID string, amountFen int64, note string) (int64, err
 
 // Service 支付编排：下单、查单、回调确认入账。
 type Service struct {
-	store     *Store
+	store     Backend
 	credit    CreditFunc
 	debit     DebitFunc
 	balanceOf func(string) (int64, bool)
@@ -250,7 +250,7 @@ type Service struct {
 	ttl       time.Duration
 }
 
-func NewService(store *Store, credit CreditFunc, providers []Provider, ttl time.Duration) *Service {
+func NewService(store Backend, credit CreditFunc, providers []Provider, ttl time.Duration) *Service {
 	if ttl <= 0 {
 		ttl = 15 * time.Minute
 	}
