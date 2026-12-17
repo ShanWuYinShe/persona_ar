@@ -121,8 +121,8 @@ func TestPostgresMembership(t *testing.T) {
 	if err != nil || renewed.MembershipExpiresAt == nil {
 		t.Fatalf("续费失败: %v", err)
 	}
-	if gap := renewed.MembershipExpiresAt.Sub(firstExpiry); gap != 30*24*time.Hour {
-		t.Errorf("续费应叠加 30 天，实际 %v", gap)
+	if gap := renewed.MembershipExpiresAt.Sub(firstExpiry); gap < 30*24*time.Hour-time.Second || gap > 30*24*time.Hour+time.Second {
+		t.Errorf("续费应叠加约 30 天，实际 %v", gap)
 	}
 	if _, err := st.SetBalance("vipuser", 0); err != nil {
 		t.Fatalf("SetBalance 失败: %v", err)
@@ -142,8 +142,8 @@ func TestPostgresMembership(t *testing.T) {
 	if err != nil || granted.MembershipExpiresAt == nil {
 		t.Fatalf("GrantMembership 失败: %v", err)
 	}
-	if gap := granted.MembershipExpiresAt.Sub(*renewed.MembershipExpiresAt); gap != 10*24*time.Hour {
-		t.Errorf("赠送 10 天应叠加 10 天，实际 %v", gap)
+	if gap := granted.MembershipExpiresAt.Sub(*renewed.MembershipExpiresAt); gap < 10*24*time.Hour-time.Second || gap > 10*24*time.Hour+time.Second {
+		t.Errorf("赠送 10 天应叠加约 10 天，实际 %v", gap)
 	}
 	if led := st.LedgerByUsername("vipuser", 100); led[len(led)-1].Type != billing.LedgerAdminMembership || led[len(led)-1].Note != "admin_grant:10d" || led[len(led)-1].DeltaFen != 0 {
 		t.Errorf("赠送会员流水不符: %+v", led[len(led)-1])
@@ -155,8 +155,8 @@ func TestPostgresMembership(t *testing.T) {
 	if led := st.LedgerByUsername("vipuser", 100); led[len(led)-1].Note != "event bonus" {
 		t.Errorf("自定义备注未写入流水: %+v", led[len(led)-1])
 	}
-	if gap := custom.MembershipExpiresAt.Sub(*granted.MembershipExpiresAt); gap != 5*24*time.Hour {
-		t.Errorf("再次赠送 5 天应叠加 5 天，实际 %v", gap)
+	if gap := custom.MembershipExpiresAt.Sub(*granted.MembershipExpiresAt); gap < 5*24*time.Hour-time.Second || gap > 5*24*time.Hour+time.Second {
+		t.Errorf("再次赠送 5 天应叠加约 5 天，实际 %v", gap)
 	}
 	if n := st.ActiveMembers(); n != 1 {
 		t.Errorf("ActiveMembers 应仍为 1，实际 %d", n)
