@@ -48,6 +48,7 @@ func testStore(t *testing.T) (*Store, *pgxpool.Config) {
 	if err != nil {
 		t.Fatalf("OpenConfig 失败: %v", err)
 	}
+	st.SetQueryTimeout(90 * time.Second) // 本地经 SSH 隧道跑集成测试时 RTT 较慢；CI localhost 用默认 5s 即可
 	t.Cleanup(st.Close)
 	return st, cfg
 }
