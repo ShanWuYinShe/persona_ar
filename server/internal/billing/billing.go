@@ -132,7 +132,8 @@ type Store struct {
 }
 
 // DefaultStore 全局默认存储（HTTP 接口与引擎计费共用同一实例）。
-var DefaultStore *Store
+// 类型为 Backend 接口，便于 Phase 1 后续切换到 Postgres 实现。
+var DefaultStore Backend
 
 func init() {
 	DefaultStore = NewDefaultStore()

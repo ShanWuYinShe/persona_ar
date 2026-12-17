@@ -58,7 +58,8 @@ func (f *fakeLLMUpstream) server(t *testing.T) *httptest.Server {
 func setupBillingEngineTest(t *testing.T, promptTokens, completionTokens int) (*Engine, *billing.Store, *billing.Account, *fakeLLMUpstream) {
 	t.Helper()
 	oldStore := billing.DefaultStore
-	billing.DefaultStore = billing.NewStore(filepath.Join(t.TempDir(), "billing"), "persona-test-secret", 100)
+	newStore := billing.NewStore(filepath.Join(t.TempDir(), "billing"), "persona-test-secret", 100)
+	billing.DefaultStore = newStore
 	t.Cleanup(func() { billing.DefaultStore = oldStore })
 	oldIn, oldOut := config.Settings.LLMPriceInputFenPer1K, config.Settings.LLMPriceOutputFenPer1K
 	config.Settings.LLMPriceInputFenPer1K, config.Settings.LLMPriceOutputFenPer1K = 0.2, 0.6
@@ -74,7 +75,7 @@ func setupBillingEngineTest(t *testing.T, promptTokens, completionTokens int) (*
 	if err != nil {
 		t.Fatalf("注册计费账号失败：%v", err)
 	}
-	return eng, billing.DefaultStore, acc, upstream
+	return eng, newStore, acc, upstream
 }
 
 // TestChatBillingSettleSuccess 验证成功调用按真实 usage 结算：10000/10000 输入输出共扣 8 分并写流水。
