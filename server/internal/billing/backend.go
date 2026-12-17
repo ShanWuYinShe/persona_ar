@@ -40,6 +40,8 @@ type Backend interface {
 	CreateCodes(amountFen int64, count int) ([]string, error)
 	Redeem(accountID, code string) (int64, error)
 	CreditByAccountID(accountID string, amountFen int64, ledgerType, note string) (int64, error)
+	// CreditPaymentRecharge 以 requestID 幂等入账一笔支付充值（跨项目支付中心回调/事件消费用）。
+	CreditPaymentRecharge(requestID, accountID string, amountFen int64, note string) (balanceAfter int64, credited bool, err error)
 	DebitByAccountID(accountID string, amountFen int64, ledgerType, note string) (int64, error)
 	SettleLLMCharge(accountID, requestID, model string, promptTokens, completionTokens int) (chargedFen, balanceAfter, overdraftFen int64, err error)
 	LedgerByUsername(username string, limit int) []LedgerEntry
