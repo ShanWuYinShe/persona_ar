@@ -20,7 +20,7 @@
 - 接触阴影：`android/app/src/main/materials/shadow_catcher.mat` 经 matc 编译为 `assets/materials/shadow_catcher.filamat`（`unlit` + `shadowMultiplier` + `transparent`），**仅支持方向光阴影**；顶点需 `position` + `tangents`。
 - 3D 资产：`assets/models/<persona>/figure.glb`，由 `android/tools/prepare_model.py` 从 VRM 转换（剥离非眼睛 `KHR_materials_unlit` 注入头发/皮肤/鞋履/常服分层 PBR 粗糙度与金属度，眼睛材质保留 unlit；删 VRM 扩展与孤儿贴图）。全角色统一使用 `GLTF_3D` 渲染（无 2.5D 渲染分支）。
 - **手办尺寸归一化（文件层）**：所有入库模型必须先用 `android/tools/normalize_model.py` 处理——统一缩放到 **1.00m 高、脚底 y=0、水平居中**（新增 `NormalizedRoot` 节点承载缩放/平移），并**重算全部 morph target 的 min/max**（个别源文件带 1e37 级脏值，会把 Filament 包围盒撑大）。模型包发布在 `models-v2`，清单 `remoteUrl/remoteSha256/remoteBytes` 必须与包内文件一致。App 侧 `FigureScene.installAsset` 仍优先用 `GltfBounds.figureHeightMeters` 自算高度（不读 morph），远处按 `FigureSizingMath.distanceBoost` 最多放大 3 倍；地面光环用同一倍数。
-- **拖拽松手落点**：松手时以拖拽终点（`dragWorld`）为准直接固定视觉锚点，不得再用松手屏幕点做一次 `hitTest` 重新 `placeLocked`——旧实现不带抓取偏移、会按指尖命中点重放，表现为「松手后弹回原处或跳位置」。
+- **拖拽松手落点**：松手时以拖拽终点（`dragWorld`）为准直接固定视觉锚点，不得再用松手屏幕点做一次 `hitTest` 重新 `placeLocked`；重新 `hitTest` 不带抓取偏移，会按指尖命中点重放，导致松手后弹回或跳位置。
 - 模型入库前必须核实并记录许可证（见 `assets/models/hoshino/README.md`）；禁止提交未核实许可证的模型。
 - 骨骼姿态修正：Filament `TransformManager` 矩阵是相对父节点的完整 4×4，旋转必须按 `T · R` 重组（不能 `R · restMatrix`，否则绕原点旋转把骨骼甩飞）。
 - 骨骼动画（`com.persona.ar.character.animation`）：`GltfRigParser` 从 GLB 读取节点层级 / skins / inverseBindMatrices；`FigureAnimator` 叠加体态（站姿 / 桌沿垂腿坐）、待机呼吸、情绪体态、全部 `ActionType`（WAVE/NOD/SHAKE_HEAD/BOW/JUMP/POUT/BLUSH/YAWN/SLEEP/SMUG/SIT）、4 种触摸反应与面部表情；`PoseSolver` 做 FK 并按 gltfio 同款公式算蒙皮矩阵。
@@ -42,7 +42,7 @@
 - 校准：房主与访客在地面/桌面上依次轻触**同一对物理参照点**（相距 ≥15cm）；`calibrated` 仅在房主与至少一名访客都提交后为 true，`self.transform` 是本人 local→room 变换。未 `calibrated` 时服务端可能回退广播本地坐标，客户端**不得**渲染远端替身或显示精确距离。
 - 远端替身实现：`FigureScene` 在唯一场景内维护最多 `MAX_REMOTE_FIGURES=2` 个远端实例，由 `RemoteFigureGroup` 管理；所有远端共用一份基础 GLB（`AssetLoader.createInstancedAsset` 一次创建 2 个实例），每个实例有自己的 root / `MaterialInstance` / `PoseSolver` / `FigureAnimator`，共享 Renderer/SwapChain/相机/灯光/IBL。**禁止**为远端创建第二个 `FigureScene`/Renderer（多 SwapChain 在部分机型 `beginFrame` 持续失败、画面冻结首帧）。远端基础 GLB 在 IO 线程解析、主线程创建实例；按 persona 只替换 5 张关键贴图（EyeIris / Hair_00_03 / Body / Onepiece / Shoes，256px + mipmap）和 hair/brow/eyelash `baseColorFactor`，不加载第二份完整 GLB。**关键坑**：instanced asset 的 `FilamentAsset.getEntities()` 返回全部实例实体（2×162=324）；按 mesh 名字绑定骨骼必须用默认实例 `asset.getInstance().getEntities()`（162）的索引映射，否则骨骼矩阵上传到错误实例，远端停在 T-pose。本机手办仍用独立的 `createAsset` 资产，**不要**把远端实例挂到本机资产上（会污染本机实例/骨骼绑定）。空闲 10Hz、动作 15Hz 更新骨骼，关闭表情 morph 与阴影投射，视野外 `scale=0` 参与剔除，离开房间释放共享资产与资源加载器。**不要**再退回 Canvas 全息替身。
 - 名牌/地面环坐标：Filament 视图的屏幕 X 与 `SpatialMath3D.projectWorldToScreen` 符号相反（同一远端模型实测渲染 x≈0.24、投影/未镜像名牌 x≈0.76）；名牌与地面环必须用 `1 - footNormX` 对齐同场景 3D 模型，不要直接用 head/foot 投影摆名牌。
-- 远端性能预算：旧「每替身完整 GLB」约 175MB/替身 Graphics 显存；新「单 GLB + 2 实例 + 贴图覆盖」在 YAL-AL50 实测 2 个替身 `dumpsys meminfo` Graphics 602MB（旧 740MB）、`dumpsys gfxinfo` 50th 46ms（旧 40ms），显存降约 138MB，帧时间增加约 6ms。超过 2 个或需要更高画质时，应先做远端专用低模/无纹理 LOD，不能直接叠加完整 GLB；实例化复用解决了资产重复，但每实例材质覆盖与 256px 贴图仍有固定成本。
+- 远端性能预算：远端替身使用单 GLB + 2 实例 + 每 persona 5 张 256px 贴图覆盖；固定成本来自每实例材质覆盖与贴图。超过 2 个或需要更高画质时，必须改用远端专用低模/无纹理 LOD，不能直接叠加完整 GLB。
 - 互动：WebSocket `interact` 的 kind 白名单为 `wave` / `heart` / `greet` / `nod`，服务端转发给目标与发送者；客户端本地用 `ActionType.WAVE/BLUSH/BOW/NOD` 播放替身反馈。
 - 对战 v1（`server/internal/space/battle.go`）：房主发 `battle_start` 开战；房间只有 1 人时进入单人练习模式，2 人及以上为竞技对战，全员 100 血。`battle_action {action:"attack"|"guard", target_id}`，普通攻击基础伤害 14、冷却 900ms，格挡 2s 内伤害减半、冷却 5s；服务端裁定后广播 `battle` 帧（`kind=started|hit|down|dummy_down|ended|guard`，`hps` 全量血量）。竞技模式血量归零判负、仅剩 1 人存活时自动结束并在 `ended` 帧带 `winner_id`；成员退出时自动裁定剩余存活者获胜。练习模式不判胜负、不自动结束：攻击忽略 `target_id`，伤害打到 100 血训练木桩（`dummy_hp`，每帧全量下发），木桩归零时重置满血并广播 `dummy_down`；格挡只作动作练习。练习开局后第二人加入不自动切换模式，需房主结束本局再开一局。`battle_end` 由房主提前结束。客户端 `SpaceSnapshot.battle` 为当前战斗状态（`active`/`practice`/`dummy_hp`/`hps`/`winner_id`）；练习模式 UI 展示「训练模式（单人）」、木桩血条与不要求选目标的「攻击木桩」按钮。
 - 测试：服务端相关用例在 `server/internal/space/hub_test.go`、`server/internal/space/battle_test.go`、`server/internal/test/space_test.go`，本地按受影响包执行（如 `cd server && go test -v ./internal/space/...`），全量由 CI；Android `SpaceMathTest`、`SpaceModelsTest`、`SpaceBattleTest`、`SpaceUiStateBattleTest`、`SpatialDirectionIndicatorTest`、`RemoteAvatarSpecTest` 随 `:app:testDebugUnitTest` 一起跑。
@@ -50,7 +50,7 @@
 ## 语音合成（TTS）
 - 默认 `TTS_PROVIDER=edge`：使用微软 Edge 在线神经网络语音（免费、无需 key），Go 依赖 `github.com/wujunwei928/edge-tts-go` 固定在包含 Sec-MS-GEC v2 修复的主分支提交（旧 tag 的 v1 令牌会被服务端 403 拒绝，升级前先跑一次真实网络冒烟）。
 - 情绪韵律（rate/pitch/volume）与好感度微调集中在 `server/internal/tts/prosody.go`；合成前文本清洗在 `text_clean.go`（只影响语音，不改动返回给客户端的显示文本）。
-- 缓存目录 `server/data/tts_cache/v2/<provider>/<format>/`，key 含 voice/emotion/rate/pitch/volume/清洗后文本；OpenAI 兼容模式还含 base_url/model/voice，切换音色或模型后不会复用旧音频。命中前校验文件大小与音频头，损坏或旧版假缓存自动清理。合成失败必须返回 `nil` 让客户端回退端侧 TTS，**禁止返回占位假音频**。
+- 缓存目录 `server/data/tts_cache/v2/<provider>/<format>/`，key 含 voice/emotion/rate/pitch/volume/清洗后文本；OpenAI 兼容模式还含 base_url/model/voice，切换音色或模型后不会复用旧音频。命中前校验文件大小与音频头，损坏或无效缓存自动清理。合成失败必须返回 `nil` 让客户端回退端侧 TTS，**禁止返回占位假音频**。
 - 可选 `TTS_PROVIDER=openai` + `TTS_BASE_URL/TTS_API_KEY/TTS_MODEL/TTS_OPENAI_VOICE` 接入 OpenAI 兼容 `/audio/speech`；未配置 key 自动回退 edge。容器需出网访问 `speech.platform.bing.com`，受限网络用 `TTS_PROXY` 注入代理。
 
 ## 验证分工与秒级检查
@@ -62,7 +62,7 @@
 
 ## 设备选择与走查证据（真机优先）
 - 测试/走查 Android 客户端前先枚举设备：`adb` 不在本机 PATH，先 `export ANDROID_HOME=$HOME/Library/Android/sdk`，用 `$ANDROID_HOME/platform-tools/adb devices -l` 枚举，状态为 `device` 的设备才可用；有符合条件的真机时一律用真机，只有没有合格真机才用模拟器，并记录原因。完整判定流程（连接状态、版本/ABI、形态能力、数据安全）见用户级 skill `android-emulator-debug`，本节只写 persona_ar 专属判据。
-- Android 模拟器已迁 Windows 原生：模拟器操作（启动、安装、截图、logcat）用 `win-adb`（自动维护到 Windows adb 的隧道），不要用 Mac 的 `adb` 连模拟器。
+- Android 模拟器默认用 Windows 原生 AVD：模拟器操作（启动、安装、截图、logcat）用 `win-adb`（自动维护到 Windows adb 的隧道），不要用 Mac 的 `adb` 连模拟器；本机 macOS AVD 仅作兜底。
 - persona_ar 专属判据：可安装机型要求 `minSdk 26`（见 `android/app/build.gradle.kts`），ABI 需与打包产物匹配；ARCore 为可选能力（`android.hardware.camera.ar` 声明 `required="false"`、`com.google.ar.core` 为 `optional`），无 ARCore / 无 GMS 设备自动使用基于 IMU 与稀疏光流的 6DoF `UniversalSensorSurfaceTracker`。因此「ARCore 物理平面检测 / 空间锚定」的验收必须在支持 ARCore 的真机上：`$ANDROID_HOME/platform-tools/adb -s <serial> shell pm list features | grep android.hardware.camera.ar` 有输出，且应用内 `ArCoreApk.checkAvailability()` 返回支持；`$ANDROID_HOME/platform-tools/adb -s <serial> logcat` 出现 `ARSessionManager` 的 Universal Sensor 日志即说明走的是通用视觉-惯性路径。Filament 3D 渲染与光影融合、6DoF 拖拽定位、动作表情与语音交互可在普通真机验证。
 - 走查记录与 PR 证据必须写明设备型号 + 系统版本 + serial（模拟器写 AVD/实例名），启动/安装/截图等命令固定带 `-s <serial>`；模拟器与降级路径的结论不得当作 ARCore 真机结论。
 - **走查前后必须复位设备**：改系统设置前先记录原值（如 `adb shell settings get system screen_brightness`），结束时把亮度调回、`am force-stop` 停掉被测 App、`input keyevent 223` 熄屏，并恢复无线/飞行模式等原有开关；**不要保留高亮屏与相机预览常驻**——实测 60% 电量在最大亮度 + AR 预览下约 5 小时会被耗尽，会导致后续验证被迫中断。
