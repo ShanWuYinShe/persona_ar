@@ -280,6 +280,9 @@ func (svc *Service) balanceNow(accountID string) int64 {
 
 // SettleRefund 结算一笔退款（扣款+累计已退），幂等：已结算直接返回 already=true。
 func (svc *Service) SettleRefund(orderID, refundNo, providerRefundNo string) (bool, error) {
+	if svc.atomic != nil {
+		return svc.atomic.CompleteRefundAtomic(orderID, refundNo, providerRefundNo)
+	}
 	return svc.store.CompleteRefund(orderID, refundNo, providerRefundNo, func(o *Order, rec *RefundRecord) error {
 		if svc.debit == nil {
 			return nil

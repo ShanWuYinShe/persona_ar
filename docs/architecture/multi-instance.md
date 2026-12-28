@@ -146,7 +146,8 @@ Postgres       Redis        共享缓存（可选）
 ### Phase 1：仓储层 + Postgres 双实现
 
 - 已抽 `billing.Backend`、`pay.Backend`、`persona.MemoryStore` / `persona.StateStore`，并提供版本化迁移、Postgres 实现及文件/Postgres 契约与并发测试；默认构造仍走文件后端，不改线上。
-- 已覆盖并发兑换、扣费、支付确认/退款、记忆原子去重与对话状态行锁更新。跨域订单确认到账务入账的事务编排、JSON/JSONL 导入与切换开关仍属于接线阶段。
+- 已覆盖并发兑换、扣费、支付确认/退款、记忆原子去重与对话状态行锁更新。Postgres 的 `CompletePaidAtomic` / `CompleteRefundAtomic` 可在同一事务内完成订单状态与余额/流水，`pay.Service` 需显式调用 `EnableAtomicSettlement` 才启用；文件回调路径保持不变。
+- JSON/JSONL 导入、`STORAGE_BACKEND` 切换与线上装配仍属于后续阶段。
 - 验收：文件实现与 Postgres 实现的行为测试、Postgres 并发测试与真实 CI 集成测试全绿。
 
 ### Phase 2：Redis 共享状态

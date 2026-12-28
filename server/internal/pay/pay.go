@@ -242,6 +242,7 @@ type CreditFunc func(accountID string, amountFen int64, note string) (int64, err
 // Service 支付编排：下单、查单、回调确认入账。
 type Service struct {
 	store     Backend
+	atomic    AtomicSettlementBackend
 	credit    CreditFunc
 	debit     DebitFunc
 	balanceOf func(string) (int64, bool)
@@ -271,6 +272,18 @@ func (svc *Service) SetDebitFunc(fn DebitFunc) { svc.debit = fn }
 
 // SetBalanceFunc 注入余额读取（退款前校验用）。
 func (svc *Service) SetBalanceFunc(fn func(string) (int64, bool)) { svc.balanceOf = fn }
+
+// EnableAtomicSettlement 在订单与账务共享同一数据库时启用原子结算。
+// 文件 Store 等不支持该能力的后端返回 false，并继续使用注入的 credit/debit 回调。
+func (svc *Service) EnableAtomicSettlement() bool {
+	atomic, ok := svc.store.(AtomicSettlementBackend)
+	if !ok {
+		svc.atomic = nil
+		return false
+	}
+	svc.atomic = atomic
+	return true
+}
 
 func (svc *Service) Providers() []ProviderInfo {
 	out := make([]ProviderInfo, 0, len(svc.order))
@@ -330,6 +343,9 @@ func (svc *Service) PaidOrdersCount() int { return svc.store.PaidCount() }
 
 // HandlePaid 确认订单支付成功并入账（幂等）：已 paid 直接返回 alreadyPaid=true。
 func (svc *Service) HandlePaid(orderID, tradeNo string) (bool, error) {
+	if svc.atomic != nil {
+		return svc.atomic.CompletePaidAtomic(orderID, tradeNo)
+	}
 	return svc.store.CompletePaid(orderID, tradeNo, func(o *Order) error {
 		if svc.credit == nil {
 			return nil

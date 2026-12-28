@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/ShanWuYinShe/persona_ar/server/internal/billing"
 	"github.com/ShanWuYinShe/persona_ar/server/internal/pay"
 )
 
@@ -164,12 +165,9 @@ func (s *Store) MarkFailed(id string) {
 	}
 }
 
-// CompletePaid 在同一事务内锁订单行→校验/过期→回调入账→落 paid；重复回调直接 alreadyPaid=true。
-// 回调失败回滚订单状态保持 pending；ORDER 的渠道流水号唯一索引兜底跨订单重复。
-//
-// 注意：credit 是调用方注入的回调。若它通过另一个连接/存储写账务（例如 billing.Backend），
-// 那些写入不在本事务内。接入 Postgres 账务时必须让入账使用同一数据库事务，才能保证订单 paid 与余额/流水原子。
-func (s *Store) CompletePaid(id, tradeNo string, credit func(*pay.Order) error) (alreadyPaid bool, err error) {
+type paidSettlementFunc func(context.Context, pgx.Tx, *pay.Order) error
+
+func (s *Store) completePaid(id, tradeNo string, credit paidSettlementFunc) (alreadyPaid bool, err error) {
 	ctx, cancel := s.queryContext()
 	defer cancel()
 	tx, err := s.pool.Begin(ctx)
@@ -205,7 +203,7 @@ func (s *Store) CompletePaid(id, tradeNo string, credit func(*pay.Order) error) 
 	o.PaidAt = &now
 	cp := clonePayOrder(o)
 	if credit != nil {
-		if cerr := credit(cp); cerr != nil {
+		if cerr := credit(ctx, tx, cp); cerr != nil {
 			return false, cerr
 		}
 	}
@@ -217,6 +215,41 @@ func (s *Store) CompletePaid(id, tradeNo string, credit func(*pay.Order) error) 
 		return false, err
 	}
 	return false, nil
+}
+
+// CompletePaid 在同一事务内锁订单行→校验/过期→调用方回调→落 paid。
+// 回调若通过另一连接写账务，其结果不在本事务内；需要订单与账务原子提交时使用 CompletePaidAtomic。
+func (s *Store) CompletePaid(id, tradeNo string, credit func(*pay.Order) error) (alreadyPaid bool, err error) {
+	var settle paidSettlementFunc
+	if credit != nil {
+		settle = func(_ context.Context, _ pgx.Tx, o *pay.Order) error {
+			return credit(o)
+		}
+	}
+	return s.completePaid(id, tradeNo, settle)
+}
+
+// CompletePaidAtomic 在同一个 Postgres 事务内完成订单 paid 与余额/支付充值流水入账。
+// 任一步失败都会回滚：订单保持 pending，余额与流水均不变化。
+func (s *Store) CompletePaidAtomic(id, tradeNo string) (alreadyPaid bool, err error) {
+	return s.completePaid(id, tradeNo, s.creditPayOrderTx)
+}
+
+func (s *Store) creditPayOrderTx(ctx context.Context, tx pgx.Tx, o *pay.Order) error {
+	if o.AmountFen <= 0 {
+		return billing.ErrInvalidAmount
+	}
+	acc, err := getAccountByID(ctx, tx, o.AccountID, true)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return billing.ErrUserNotFound
+	}
+	if err != nil {
+		return err
+	}
+	return s.applyDeltaTx(ctx, tx, acc, o.AmountFen, billing.LedgerEntry{
+		Type: billing.LedgerPaymentRecharge,
+		Note: o.Provider + ":" + o.ProviderTradeNo,
+	})
 }
 
 // PaidCount 已支付订单数（管理后台统计）。
@@ -364,10 +397,9 @@ func (s *Store) FindRefundByNo(refundNo string) (*pay.Order, *pay.RefundRecord, 
 	return s.FindRefund(orderID, refundNo)
 }
 
-// CompleteRefund 锁订单与退款记录，回调扣款成功后累计已退金额并落 success；已成功直接 alreadySettled=true。
-// 回调扣款失败回滚，退款保持 processing 等待重试。
-// 与 CompletePaid 相同：debit 回调若使用另一连接/存储，扣款写入不在本事务内，接线时需统一事务边界。
-func (s *Store) CompleteRefund(orderID, refundNo, providerRefundNo string, debit func(*pay.Order, *pay.RefundRecord) error) (alreadySettled bool, err error) {
+type refundDebitFunc func(context.Context, pgx.Tx, *pay.Order, *pay.RefundRecord, string) error
+
+func (s *Store) completeRefund(orderID, refundNo, providerRefundNo string, debit refundDebitFunc) (alreadySettled bool, err error) {
 	ctx, cancel := s.queryContext()
 	defer cancel()
 	tx, err := s.pool.Begin(ctx)
@@ -402,7 +434,7 @@ func (s *Store) CompleteRefund(orderID, refundNo, providerRefundNo string, debit
 	orderCopy := clonePayOrder(o)
 	recCopy := *rec
 	if debit != nil {
-		if derr := debit(orderCopy, &recCopy); derr != nil {
+		if derr := debit(ctx, tx, orderCopy, &recCopy, providerRefundNo); derr != nil {
 			return false, derr
 		}
 	}
@@ -419,6 +451,44 @@ func (s *Store) CompleteRefund(orderID, refundNo, providerRefundNo string, debit
 		return false, err
 	}
 	return false, nil
+}
+
+// CompleteRefund 锁订单与退款记录，调用方回调成功后才累计已退金额并落 success。
+// 回调若通过另一连接扣款，其写入不在本事务内；需要退款状态与账务原子提交时使用 CompleteRefundAtomic。
+func (s *Store) CompleteRefund(orderID, refundNo, providerRefundNo string, debit func(*pay.Order, *pay.RefundRecord) error) (alreadySettled bool, err error) {
+	var settle refundDebitFunc
+	if debit != nil {
+		settle = func(_ context.Context, _ pgx.Tx, o *pay.Order, rec *pay.RefundRecord, _ string) error {
+			return debit(o, rec)
+		}
+	}
+	return s.completeRefund(orderID, refundNo, providerRefundNo, settle)
+}
+
+// CompleteRefundAtomic 在同一个 Postgres 事务内完成退款 success、订单已退金额与余额/退款流水扣减。
+// 余额不足或任一步失败都会回滚，退款保持 processing，可在补足余额后重试。
+func (s *Store) CompleteRefundAtomic(orderID, refundNo, providerRefundNo string) (alreadySettled bool, err error) {
+	return s.completeRefund(orderID, refundNo, providerRefundNo, s.debitRefundTx)
+}
+
+func (s *Store) debitRefundTx(ctx context.Context, tx pgx.Tx, o *pay.Order, rec *pay.RefundRecord, providerRefundNo string) error {
+	if rec.AmountFen <= 0 {
+		return billing.ErrInvalidAmount
+	}
+	acc, err := getAccountByID(ctx, tx, o.AccountID, true)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return billing.ErrUserNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if acc.BalanceFen < rec.AmountFen {
+		return billing.ErrInsufficientBalance
+	}
+	return s.applyDeltaTx(ctx, tx, acc, -rec.AmountFen, billing.LedgerEntry{
+		Type: billing.LedgerPaymentRefund,
+		Note: o.Provider + ":" + providerRefundNo + ":" + rec.RefundNo,
+	})
 }
 
 // MarkRefundFailed 把 processing 退款标记失败（已成功的不回退），不扣款。
@@ -492,3 +562,6 @@ func (s *Store) ListRefunds(limit int) []pay.RefundListItem {
 
 // 编译期确认 pgstore.Store 实现 pay.Backend 全部方法。
 var _ pay.Backend = (*Store)(nil)
+
+// 编译期确认同库结算能力，Service 可在显式启用后绕开跨连接回调。
+var _ pay.AtomicSettlementBackend = (*Store)(nil)

@@ -4,7 +4,8 @@
 // 完整 pay.Backend：充值订单、支付确认、退款与退款失败状态机；
 // 以及 persona.MemoryStore / persona.StateStore：长期记忆与对话状态。
 // 这些契约均有编译期接口断言。
-// pay 与 billing 各自独立存储，跨域入账/扣款的事务边界要在接线时用同一事务统一。
+// pay 的 CompletePaidAtomic / CompleteRefundAtomic 可在同一事务内完成订单状态与 billing 余额/流水，
+// 但必须在接线时显式启用 pay.Service.EnableAtomicSettlement；默认文件路径仍走回调。
 // 线上默认仍使用文件后端；完成接线、迁移导入与验收前不切换 DefaultStore/DefaultEngine
 // （见 docs/architecture/multi-instance.md）。
 // 切换初始化时需调用 SetTokenSecret 对齐文件 Store 的 HMAC 密钥（或由 config.Settings.AuthSecret 提供）。
