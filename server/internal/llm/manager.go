@@ -2,8 +2,10 @@ package llm
 
 import (
 	"context"
+	"log"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/ShanWuYinShe/persona_ar/server/internal/config"
 )
@@ -12,7 +14,9 @@ type Manager struct {
 	currentClient Client
 	currentConfig ProviderConfig
 	mu            sync.RWMutex
-	quota         *dailyCallQuota
+	quota         CallQuotaBackend
+	quotaLogMu    sync.Mutex
+	quotaLastLog  time.Time
 }
 
 var DefaultManager *Manager
@@ -86,12 +90,36 @@ func (m *Manager) IsHeuristicMode() bool {
 	return m.currentClient == nil
 }
 
+// SetQuotaBackend 切换共享配额实现；nil 回退进程内计数器。
+func (m *Manager) SetQuotaBackend(quota CallQuotaBackend) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if quota == nil {
+		quota = newDailyCallQuota()
+	}
+	m.quota = quota
+}
+
 // TryAcquireCall 在发起一次外部 LLM 调用前消耗该用户当日名额。
 // 返回 false 表示当日配额已耗尽，调用方应直接走启发式引擎；
 // 未初始化配额（手工构造的 Manager）或未配置上限时放行。
 func (m *Manager) TryAcquireCall(userID string) bool {
-	if m == nil || m.quota == nil {
+	return m.TryAcquireCallContext(context.Background(), userID)
+}
+
+// TryAcquireCallContext 与 TryAcquireCall 相同，但允许共享后端沿用请求取消与超时。
+func (m *Manager) TryAcquireCallContext(ctx context.Context, userID string) bool {
+	if m == nil {
 		return true
+	}
+	m.mu.RLock()
+	quota := m.quota
+	m.mu.RUnlock()
+	if quota == nil {
+		return true
+	}
+	if ctx == nil {
+		ctx = context.Background()
 	}
 	userLimit, globalLimit := 300, 1000
 	if config.Settings != nil {
@@ -102,5 +130,21 @@ func (m *Manager) TryAcquireCall(userID string) bool {
 			globalLimit = config.Settings.LLMDailyCallsGlobal
 		}
 	}
-	return m.quota.tryAcquire(userID, userLimit, globalLimit)
+	allowed, err := quota.AcquireDaily(ctx, userID, userLimit, globalLimit)
+	if err != nil {
+		// 共享配额不可用时不放行外部调用，避免 Redis 故障放大 LLM 成本；调用方会走启发式回退。
+		m.logQuotaError(err)
+		return false
+	}
+	return allowed
+}
+
+func (m *Manager) logQuotaError(err error) {
+	m.quotaLogMu.Lock()
+	defer m.quotaLogMu.Unlock()
+	if time.Since(m.quotaLastLog) < 30*time.Second {
+		return
+	}
+	m.quotaLastLog = time.Now()
+	log.Printf("[LLM配额] 共享配额检查失败，拒绝本次外部调用并回退启发式: %v", err)
 }

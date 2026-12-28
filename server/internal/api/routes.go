@@ -37,16 +37,17 @@ func RegisterRoutes(r *gin.Engine) {
 			llmMode = "heuristic"
 		}
 		c.JSON(http.StatusOK, gin.H{
-			"status":          "healthy",
-			"service":         "persona-ar-brain-go",
-			"version":         ServerVersion,
-			"build_commit":    BuildCommit,
-			"go_version":      runtime.Version(),
-			"uptime_seconds":  int64(time.Since(serviceStartedAt).Seconds()),
-			"llm_mode":        llmMode,
-			"tts_provider":    tts.DefaultSynthesizer.Provider(),
-			"asr_provider":    asr.DefaultManager.GetConfig().Provider,
-			"storage_backend": config.Settings.NormalizedStorageBackend(),
+			"status":               "healthy",
+			"service":              "persona-ar-brain-go",
+			"version":              ServerVersion,
+			"build_commit":         BuildCommit,
+			"go_version":           runtime.Version(),
+			"uptime_seconds":       int64(time.Since(serviceStartedAt).Seconds()),
+			"llm_mode":             llmMode,
+			"tts_provider":         tts.DefaultSynthesizer.Provider(),
+			"asr_provider":         asr.DefaultManager.GetConfig().Provider,
+			"storage_backend":      config.Settings.NormalizedStorageBackend(),
+			"shared_state_backend": config.Settings.NormalizedSharedStateBackend(),
 		})
 	})
 
@@ -84,7 +85,7 @@ func RegisterRoutes(r *gin.Engine) {
 	}
 
 	// 账号认证（单独 IP 限流防撞库/批量注册）与管理员接口
-	authLimiter := newChatRateLimiter(10, 10)
+	authLimiter := newChatRateLimiterWithScope("auth", 10, 10)
 	authLimiter.label = "认证限流"
 	RegisterAuthRoutes(apiV1, authLimiter)
 	RegisterMembershipRoutes(apiV1)

@@ -43,6 +43,9 @@ services:
       # 业务数据后端：默认 file；postgres 需同时设置 DATABASE_URL 与 AUTH_SECRET
       - STORAGE_BACKEND=${STORAGE_BACKEND:-file}
       - DATABASE_URL=${DATABASE_URL:-}
+      - SHARED_STATE_BACKEND=${SHARED_STATE_BACKEND:-memory}
+      - REDIS_URL=${REDIS_URL:-}
+      - REDIS_KEY_PREFIX=${REDIS_KEY_PREFIX:-persona_ar:}
       # 大模型：留空 key 自动回退内置规则情感大脑
       - LLM_PROVIDER=${LLM_PROVIDER:-auto}
       - LLM_API_KEY=${LLM_API_KEY:-}

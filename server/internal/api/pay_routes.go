@@ -77,7 +77,7 @@ func newPayService() *pay.Service {
 }
 
 func RegisterPayRoutes(rg *gin.RouterGroup, svc *pay.Service) {
-	orderLimiter := newChatRateLimiter(5, 5)
+	orderLimiter := newChatRateLimiterWithScope("pay-order", 5, 5)
 	orderLimiter.label = "支付下单限流"
 	group := rg.Group("/pay")
 	{

@@ -614,7 +614,7 @@ func (e *Engine) ChatWithPersonaVoice(ctx context.Context, userID, personaID, me
 	resolvedVoice := resolveRequestVoice(personaID, persona, voice, gender)
 	accountID := billing.AccountIDFromContext(ctx)
 
-	if client := llm.DefaultManager.GetClient(); client != nil && llm.DefaultManager.TryAcquireCall(userID) {
+	if client := llm.DefaultManager.GetClient(); client != nil && llm.DefaultManager.TryAcquireCallContext(ctx, userID) {
 		res, usage, err := e.callLLM(ctx, client, persona, stateSnap, message, accountID)
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -658,7 +658,7 @@ func (e *Engine) ChatStreamWithPersonaVoice(ctx context.Context, userID, persona
 	persona, stateSnap := e.prepareTurnSnapshot(userID, personaID, personaName, personaDesc)
 	resolvedVoice := resolveRequestVoice(personaID, persona, voice, gender)
 
-	if client := llm.DefaultManager.GetClient(); client != nil && llm.DefaultManager.TryAcquireCall(userID) {
+	if client := llm.DefaultManager.GetClient(); client != nil && llm.DefaultManager.TryAcquireCallContext(ctx, userID) {
 		var rawBuilder strings.Builder
 		filter := &StreamTagFilter{}
 		streamHandler := func(chunk string) error {
@@ -1278,7 +1278,7 @@ func (e *Engine) VisionChatWithPersonaVoice(ctx context.Context, userID, persona
 		userPrompt = fmt.Sprintf("%s，看看我眼前的现实世界/桌面上有什么，用你充满爱意与陪伴感的口吻跟我聊聊~", persona.Name)
 	}
 
-	if client := llm.DefaultManager.GetClient(); client != nil && imageBase64 != "" && llm.DefaultManager.TryAcquireCall(userID) {
+	if client := llm.DefaultManager.GetClient(); client != nil && imageBase64 != "" && llm.DefaultManager.TryAcquireCallContext(ctx, userID) {
 		llmMessages, opts := e.buildLLMContext(persona, stateSnap, userPrompt)
 		if len(llmMessages) > 0 {
 			imageURL := imageBase64

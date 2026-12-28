@@ -1,6 +1,8 @@
 package api
 
 import (
+	"context"
+	"log"
 	"math"
 	"net/http"
 	"os"
@@ -11,6 +13,31 @@ import (
 
 	"github.com/gin-gonic/gin"
 )
+
+// RateLimitBackend 是跨实例共享令牌桶的可选实现。
+type RateLimitBackend interface {
+	TakeToken(ctx context.Context, scope, key string, rps float64, burst int, idleTTL time.Duration) (bool, time.Duration, error)
+}
+
+var (
+	rateLimitBackendMu sync.RWMutex
+	rateLimitBackend   RateLimitBackend
+	rateLimitLogMu     sync.Mutex
+	rateLimitLastLog   time.Time
+)
+
+// SetRateLimitBackend 在路由注册前设置共享后端；nil 回退进程内令牌桶。
+func SetRateLimitBackend(backend RateLimitBackend) {
+	rateLimitBackendMu.Lock()
+	rateLimitBackend = backend
+	rateLimitBackendMu.Unlock()
+}
+
+func currentRateLimitBackend() RateLimitBackend {
+	rateLimitBackendMu.RLock()
+	defer rateLimitBackendMu.RUnlock()
+	return rateLimitBackend
+}
 
 const (
 	// maxRateLimitBuckets 令牌桶硬容量：map 中桶数量绝不超过该值，内存有确定上限。
@@ -40,12 +67,14 @@ type tokenBucket struct {
 	lastSeen   time.Time
 }
 
-// rateLimiter 按 IP 分桶的令牌桶限流器。桶保存在进程内存中，多实例部署时各实例独立计数、不共享。
+// rateLimiter 按 IP 分桶；memory 模式用进程内 map，redis 模式委托共享后端并把本地 map 作为故障回退。
 type rateLimiter struct {
 	mu          sync.Mutex
 	buckets     map[string]*tokenBucket
 	rps         float64
 	burst       int
+	scope       string
+	backend     RateLimitBackend
 	exemptPaths map[string]struct{}
 	now         func() time.Time
 }
@@ -68,6 +97,8 @@ func newRateLimiter(cfg RateLimitConfig) *rateLimiter {
 		buckets:     make(map[string]*tokenBucket),
 		rps:         rps,
 		burst:       burst,
+		scope:       "global-ip",
+		backend:     currentRateLimitBackend(),
 		exemptPaths: exempt,
 		now:         time.Now,
 	}
@@ -86,7 +117,7 @@ func (rl *rateLimiter) handler() gin.HandlerFunc {
 			c.Next()
 			return
 		}
-		allowed, retryAfter := rl.take(c.ClientIP(), rl.now())
+		allowed, retryAfter := rl.takeContext(c.Request.Context(), c.ClientIP(), rl.now())
 		if allowed {
 			c.Next()
 			return
@@ -123,6 +154,23 @@ func (rl *rateLimiter) isExempt(c *gin.Context) bool {
 
 // take 为 ip 尝试取一个令牌：成功返回 true；失败返回距下一个令牌可用的等待时长。
 func (rl *rateLimiter) take(ip string, now time.Time) (bool, time.Duration) {
+	return rl.takeContext(context.Background(), ip, now)
+}
+
+func (rl *rateLimiter) takeContext(ctx context.Context, ip string, now time.Time) (bool, time.Duration) {
+	if rl.backend != nil {
+		allowed, retryAfter, err := rl.backend.TakeToken(
+			ctx, rl.scope, ip, rl.rps, rl.burst, rateLimitIdleTTL,
+		)
+		if err == nil {
+			return allowed, retryAfter
+		}
+		logRateLimitBackendError(rl.scope, err)
+	}
+	return rl.takeLocal(ip, now)
+}
+
+func (rl *rateLimiter) takeLocal(ip string, now time.Time) (bool, time.Duration) {
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
 
@@ -157,6 +205,16 @@ func (rl *rateLimiter) take(ip string, now time.Time) (bool, time.Duration) {
 		return true, 0
 	}
 	return false, time.Duration((1 - b.tokens) / rl.rps * float64(time.Second))
+}
+
+func logRateLimitBackendError(scope string, err error) {
+	rateLimitLogMu.Lock()
+	defer rateLimitLogMu.Unlock()
+	if time.Since(rateLimitLastLog) < 30*time.Second {
+		return
+	}
+	rateLimitLastLog = time.Now()
+	log.Printf("[限流] 共享后端不可用 scope=%s，已回退进程内令牌桶: %v", scope, err)
 }
 
 // cleanupLocked 移除空闲超时（rateLimitIdleTTL 内无访问）的桶，调用方须持有 mu。
