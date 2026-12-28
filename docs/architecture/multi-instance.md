@@ -147,7 +147,8 @@ Postgres       Redis        共享缓存（可选）
 
 - 已抽 `billing.Backend`、`pay.Backend`、`persona.MemoryStore` / `persona.StateStore`，并提供版本化迁移、Postgres 实现及文件/Postgres 契约与并发测试；默认构造仍走文件后端，不改线上。
 - 已覆盖并发兑换、扣费、支付确认/退款、记忆原子去重与对话状态行锁更新。Postgres 的 `CompletePaidAtomic` / `CompleteRefundAtomic` 可在同一事务内完成订单状态与余额/流水，`pay.Service` 需显式调用 `EnableAtomicSettlement` 才启用；文件回调路径保持不变。
-- JSON/JSONL 导入、`STORAGE_BACKEND` 切换与线上装配仍属于后续阶段。
+- 已提供 `cmd/persona-import` 读取现有 `deploy/data`，先校验账号/流水/订单/退款一致性，再在空的目标库中单事务导入并回查数量与金额；默认 dry-run，不修改数据库。
+- `STORAGE_BACKEND` 切换与线上装配仍属于后续阶段。
 - 验收：文件实现与 Postgres 实现的行为测试、Postgres 并发测试与真实 CI 集成测试全绿。
 
 ### Phase 2：Redis 共享状态
@@ -159,6 +160,26 @@ Postgres       Redis        共享缓存（可选）
 
 - 停写/短暂维护窗口 → 备份 `deploy/data` → 导入脚本迁移 JSON/JSONL → 校验（账号数、余额合计、流水条数、订单状态）→ 设置 `STORAGE_BACKEND`/Redis 地址 → 启动 2 个实例并加 nginx 多上游 → 冒烟与对账。
 - 回滚：保留文件数据与旧镜像；若切换后发现异常，停新实例、切回文件后端（切换后新写入的数据需按切换方案处理，因此窗口内应避免新写入或设计双写）。
+
+#### 文件数据导入
+
+导入器读取 `billing/{accounts,codes,orders,announcements}.json`、`billing/{ledger,admin_audit}.jsonl`、`memories.json` 与 `user_states.json`。先停写并备份，再在 `server/` 目录做 dry-run；dry-run 不读取 `DATABASE_URL`：
+
+```bash
+go run ./cmd/persona-import -data-root ../deploy/data
+```
+
+校验通过后，通过当前 shell 环境注入 `DATABASE_URL`（不要写入命令历史、仓库或日志），再对**尚无业务数据**的空库执行导入；命令会自动应用版本化迁移：
+
+```bash
+go run ./cmd/persona-import -data-root ../deploy/data -apply
+```
+
+- 导入器在一个事务内写入全部表，提交前回查各表数量、账号余额合计与流水累计；失败整体回滚。
+- 目标库任一业务表非空时直接拒绝，不执行合并或覆盖；重复执行不会重复写入。
+- 账号当前余额必须与 `ledger.jsonl` 的逐账号累计一致，每条流水的 `balance_after` 也必须连续；订单的 `refunded_fen` 必须等于成功退款合计，否则拒绝导入。
+- 历史重复记忆按 `user/persona/category/content` 合并并保留较高 importance 与较新时间戳；缺失/重复邀请码和旧 `token_version` 会按现行规则补齐。
+- `auth_secret` 与 `tts_cache/` 不导入。切换前必须通过环境变量配置与旧部署相同的 `AUTH_SECRET`，否则已登录 token 会失效；TTS 缓存按需重建。
 
 ### Phase 4：下线旧文件写路径
 
