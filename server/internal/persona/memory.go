@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/ShanWuYinShe/persona_ar/server/internal/config"
 	"github.com/ShanWuYinShe/persona_ar/server/internal/model"
 )
 
@@ -33,6 +34,9 @@ var DefaultMemoryManager *MemoryManager
 var memorySeq atomic.Int64
 
 func init() {
+	if config.Settings.NormalizedStorageBackend() != "file" {
+		return
+	}
 	cwd, _ := os.Getwd()
 	storagePath := filepath.Join(cwd, "data", "memories.json")
 	_ = os.MkdirAll(filepath.Dir(storagePath), 0755)

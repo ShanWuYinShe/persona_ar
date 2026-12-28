@@ -13,11 +13,20 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/ShanWuYinShe/persona_ar/server/internal/api"
+	"github.com/ShanWuYinShe/persona_ar/server/internal/bootstrap"
 	"github.com/ShanWuYinShe/persona_ar/server/internal/config"
 )
 
 func main() {
 	cfg := config.Settings
+	storageCtx, cancelStorage := context.WithTimeout(context.Background(), 30*time.Second)
+	storage, err := bootstrap.ConfigureStorage(storageCtx)
+	cancelStorage()
+	if err != nil {
+		log.Fatalf("存储初始化失败: %v", err)
+	}
+	defer storage.Close()
+	log.Printf("存储后端: %s", storage.Backend())
 
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()

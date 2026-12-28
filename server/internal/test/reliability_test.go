@@ -334,7 +334,7 @@ func TestHealthzMetadataAndRealStatusMemories(t *testing.T) {
 	r.ServeHTTP(wHealth, reqHealth)
 	var health map[string]interface{}
 	_ = json.Unmarshal(wHealth.Body.Bytes(), &health)
-	if health["llm_mode"] == nil || health["tts_provider"] == nil || health["version"] == nil {
+	if health["llm_mode"] == nil || health["tts_provider"] == nil || health["version"] == nil || health["storage_backend"] == nil {
 		t.Errorf("expected healthz metadata fields, got: %+v", health)
 	}
 	// 部署核对字段：构建提交、Go 版本与运行时长必须一并上报

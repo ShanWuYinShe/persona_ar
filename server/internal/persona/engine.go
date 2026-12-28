@@ -242,6 +242,9 @@ type Engine struct {
 var DefaultEngine *Engine
 
 func init() {
+	if config.Settings.NormalizedStorageBackend() != "file" {
+		return
+	}
 	cwd, _ := os.Getwd()
 	storagePath := filepath.Join(cwd, "data", "user_states.json")
 	DefaultEngine = NewEngine(storagePath)

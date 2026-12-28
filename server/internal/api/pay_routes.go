@@ -55,11 +55,18 @@ func newPayService() *pay.Service {
 	credit := func(accountID string, amountFen int64, note string) (int64, error) {
 		return billing.DefaultStore.CreditByAccountID(accountID, amountFen, billing.LedgerPaymentRecharge, note)
 	}
-	payDir := billingDataDir()
-	if billing.DefaultStore != nil {
-		payDir = billing.DefaultStore.Dir()
+	var store pay.Backend
+	if shared, ok := billing.DefaultStore.(pay.Backend); ok {
+		store = shared
+	} else {
+		payDir := billingDataDir()
+		if billing.DefaultStore != nil {
+			payDir = billing.DefaultStore.Dir()
+		}
+		store = pay.NewStore(payDir)
 	}
-	svc := pay.NewService(pay.NewStore(payDir), credit, providers, ttl)
+	svc := pay.NewService(store, credit, providers, ttl)
+	svc.EnableAtomicSettlement()
 	svc.SetDebitFunc(func(accountID string, amountFen int64, note string) (int64, error) {
 		return billing.DefaultStore.DebitByAccountID(accountID, amountFen, billing.LedgerPaymentRefund, note)
 	})

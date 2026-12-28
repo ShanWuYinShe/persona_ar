@@ -285,6 +285,8 @@ func (svc *Service) EnableAtomicSettlement() bool {
 	return true
 }
 
+func (svc *Service) AtomicSettlementEnabled() bool { return svc.atomic != nil }
+
 func (svc *Service) Providers() []ProviderInfo {
 	out := make([]ProviderInfo, 0, len(svc.order))
 	for _, id := range svc.order {

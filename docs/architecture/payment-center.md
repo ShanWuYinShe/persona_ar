@@ -13,7 +13,7 @@
 ## 2. 现状（persona_ar）
 
 - `server/internal/pay` 已有可复用的支付内核：微信/支付宝/Mock 的 `Provider` / `RefundProvider`、渠道通知解析与验签、订单状态机（pending/paid/closed/failed）、退款状态机（processing/success/failed）、对账汇总与单测。当前持久化是 `orders.json` 文件 Store。
-- Phase 1 已抽出 `pay.Backend` 接口，并在 `internal/pgstore` 提供 Postgres 订单/退款实现（行锁事务、支付确认幂等、退款防超退/重复结算）；另有 `AtomicSettlementBackend` 可在同一数据库事务内完成订单状态与余额/流水，但仍需接线时显式启用，线上仍走文件 Store。
+- Phase 1 已抽出 `pay.Backend` 接口，并在 `internal/pgstore` 提供 Postgres 订单/退款实现（行锁事务、支付确认幂等、退款防超退/重复结算）；`AtomicSettlementBackend` 可在同一数据库事务内完成订单状态与余额/流水。`STORAGE_BACKEND=postgres` 时运行时会复用该 `pgstore` 并启用原子结算，默认仍为文件 Store；独立支付中心与渠道迁移尚未实施。
 - `persona` 长期记忆与对话状态也已抽出 `MemoryStore` / `StateStore`：文件后端保持默认，Postgres 后端以事务去重、状态行锁和历史截断保证多实例并发语义，尚未接线。
 - 账户、余额、流水、会员、签到、兑换码都在 `internal/billing`；Postgres 实现位于 `internal/pgstore`。支付入账/退款已有幂等契约：`CreditPaymentRecharge(requestID, accountID, amountFen, note)` 与 `DebitPaymentRefund(requestID, accountID, amountFen, note)`，同一 `request_id` 只生效一次，冲突参数返回 `ErrIdempotencyConflict`；对应 `ledger` 的 `payment_recharge` / `payment_refund` 部分唯一索引。
 - persona_ar 的业务余额来自支付成功事件后的业务入账；支付中心不应直接改 `accounts` / `ledger` 等业务表。

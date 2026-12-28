@@ -7,8 +7,12 @@ import (
 )
 
 type Config struct {
-	Host        string
-	Port        string
+	Host string
+	Port string
+	// StorageBackend file（默认，单实例本地文件）| postgres（共享业务库）。
+	StorageBackend string
+	// DatabaseURL 仅 postgres 模式使用；禁止写入仓库或日志。
+	DatabaseURL string
 	LLMProvider string
 	LLMAPIKey   string
 	LLMBaseURL  string
@@ -111,9 +115,27 @@ func init() {
 	Settings = LoadConfig()
 }
 
+// NormalizedStorageBackend 返回规范化后的后端名；空配置默认 file。
+func (c *Config) NormalizedStorageBackend() string {
+	if c == nil {
+		return "file"
+	}
+	backend := strings.ToLower(strings.TrimSpace(c.StorageBackend))
+	if backend == "" {
+		return "file"
+	}
+	return backend
+}
+
+func (c *Config) UsesPostgresStorage() bool {
+	return c.NormalizedStorageBackend() == "postgres"
+}
+
 func LoadConfig() *Config {
 	host := getEnv("HOST", "0.0.0.0")
 	port := getEnv("PORT", "8000")
+	storageBackend := strings.ToLower(strings.TrimSpace(getEnv("STORAGE_BACKEND", "file")))
+	databaseURL := getEnv("DATABASE_URL", "")
 	llmProvider := getEnv("LLM_PROVIDER", "mock")
 	llmAPIKey := getEnv("LLM_API_KEY", "")
 	llmBaseURL := getEnv("LLM_BASE_URL", "https://api.openai.com")
@@ -174,6 +196,8 @@ func LoadConfig() *Config {
 	return &Config{
 		Host:                           host,
 		Port:                           port,
+		StorageBackend:                 storageBackend,
+		DatabaseURL:                    databaseURL,
 		LLMProvider:                    llmProvider,
 		LLMAPIKey:                      llmAPIKey,
 		LLMBaseURL:                     llmBaseURL,
