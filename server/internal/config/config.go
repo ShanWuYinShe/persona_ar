@@ -13,9 +13,14 @@ type Config struct {
 	StorageBackend string
 	// DatabaseURL 仅 postgres 模式使用；禁止写入仓库或日志。
 	DatabaseURL string
-	LLMProvider string
-	LLMAPIKey   string
-	LLMBaseURL  string
+	// SharedStateBackend memory（默认，进程内）| redis（多实例共享限流/配额）。
+	SharedStateBackend string
+	// RedisURL 仅 redis 模式使用；RedisKeyPrefix 隔离不同部署的键空间。
+	RedisURL       string
+	RedisKeyPrefix string
+	LLMProvider    string
+	LLMAPIKey      string
+	LLMBaseURL     string
 	// LLMMaxTokens 单次补全的 max_tokens。推理型模型会先把预算花在思考上，
 	// 过小会导致 content 为空，因此默认给到 1024。
 	LLMMaxTokens int
@@ -131,11 +136,25 @@ func (c *Config) UsesPostgresStorage() bool {
 	return c.NormalizedStorageBackend() == "postgres"
 }
 
+func (c *Config) NormalizedSharedStateBackend() string {
+	if c == nil {
+		return "memory"
+	}
+	backend := strings.ToLower(strings.TrimSpace(c.SharedStateBackend))
+	if backend == "" {
+		return "memory"
+	}
+	return backend
+}
+
 func LoadConfig() *Config {
 	host := getEnv("HOST", "0.0.0.0")
 	port := getEnv("PORT", "8000")
 	storageBackend := strings.ToLower(strings.TrimSpace(getEnv("STORAGE_BACKEND", "file")))
 	databaseURL := getEnv("DATABASE_URL", "")
+	sharedStateBackend := strings.ToLower(strings.TrimSpace(getEnv("SHARED_STATE_BACKEND", "memory")))
+	redisURL := getEnv("REDIS_URL", "")
+	redisKeyPrefix := getEnv("REDIS_KEY_PREFIX", "persona_ar:")
 	llmProvider := getEnv("LLM_PROVIDER", "mock")
 	llmAPIKey := getEnv("LLM_API_KEY", "")
 	llmBaseURL := getEnv("LLM_BASE_URL", "https://api.openai.com")
@@ -198,6 +217,9 @@ func LoadConfig() *Config {
 		Port:                           port,
 		StorageBackend:                 storageBackend,
 		DatabaseURL:                    databaseURL,
+		SharedStateBackend:             sharedStateBackend,
+		RedisURL:                       redisURL,
+		RedisKeyPrefix:                 redisKeyPrefix,
 		LLMProvider:                    llmProvider,
 		LLMAPIKey:                      llmAPIKey,
 		LLMBaseURL:                     llmBaseURL,

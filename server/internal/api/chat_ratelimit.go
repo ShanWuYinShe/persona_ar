@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"log"
@@ -20,17 +21,23 @@ import (
 // chatRateLimiter 按 IP 主键的令牌桶：user_id 只进限流日志、不进桶键，
 // 否则客户端每次换随机 user_id 就能绕过限流。与全局 IP 限流（ratelimit.go）叠加：
 // 全局防单 IP 洪水，本限流对聊天四接口收更紧的突发额度，防高频刷接口烧 LLM 与 TTS 成本。
-// 桶为进程内存态，多实例各自计数，接受其近似性。
+// memory 模式桶在进程内；redis 模式使用同 scope 的共享令牌桶，Redis 故障时回退本地桶。
 type chatRateLimiter struct {
 	mu              sync.Mutex
 	buckets         map[string]*tokenBucket
 	refillPerSecond float64
 	burst           int
+	scope           string
+	backend         RateLimitBackend
 	label           string
 	now             func() time.Time
 }
 
 func newChatRateLimiter(perMinute, burst int) *chatRateLimiter {
+	return newChatRateLimiterWithScope("chat", perMinute, burst)
+}
+
+func newChatRateLimiterWithScope(scope string, perMinute, burst int) *chatRateLimiter {
 	if perMinute <= 0 {
 		perMinute = 30
 	}
@@ -41,6 +48,8 @@ func newChatRateLimiter(perMinute, burst int) *chatRateLimiter {
 		buckets:         make(map[string]*tokenBucket),
 		refillPerSecond: float64(perMinute) / 60,
 		burst:           burst,
+		scope:           scope,
+		backend:         currentRateLimitBackend(),
 		now:             time.Now,
 	}
 }
@@ -75,7 +84,7 @@ func (l *chatRateLimiter) handler() gin.HandlerFunc {
 				userID = strings.TrimSpace(probe.UserID)
 			}
 		}
-		allowed, retryAfter := l.take(c.ClientIP(), l.now())
+		allowed, retryAfter := l.takeContext(c.Request.Context(), c.ClientIP(), l.now())
 		if allowed {
 			c.Next()
 			return
@@ -99,6 +108,23 @@ func (l *chatRateLimiter) handler() gin.HandlerFunc {
 
 // take 与全局限流器同语义：按流逝时间补令牌封顶 burst；桶数达硬容量先清闲桶，仍满则拒绝新 key。
 func (l *chatRateLimiter) take(key string, now time.Time) (bool, time.Duration) {
+	return l.takeContext(context.Background(), key, now)
+}
+
+func (l *chatRateLimiter) takeContext(ctx context.Context, key string, now time.Time) (bool, time.Duration) {
+	if l.backend != nil {
+		allowed, retryAfter, err := l.backend.TakeToken(
+			ctx, l.scope, key, l.refillPerSecond, l.burst, rateLimitIdleTTL,
+		)
+		if err == nil {
+			return allowed, retryAfter
+		}
+		logRateLimitBackendError(l.scope, err)
+	}
+	return l.takeLocal(key, now)
+}
+
+func (l *chatRateLimiter) takeLocal(key string, now time.Time) (bool, time.Duration) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 

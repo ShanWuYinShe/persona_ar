@@ -1,11 +1,30 @@
 package llm
 
 import (
+	"context"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/ShanWuYinShe/persona_ar/server/internal/config"
 )
+
+type recordingQuotaBackend struct {
+	allowed bool
+	err     error
+	gotCtx  context.Context
+	userID  string
+}
+
+func (b *recordingQuotaBackend) AcquireDaily(
+	ctx context.Context,
+	userID string,
+	_, _ int,
+) (bool, error) {
+	b.gotCtx = ctx
+	b.userID = userID
+	return b.allowed, b.err
+}
 
 // TestDailyCallQuotaLimitAndReset 验证两级配额：单用户上限、全局上限（随机 user_id 也绕不过）、跨日重置。
 func TestDailyCallQuotaLimitAndReset(t *testing.T) {
@@ -71,5 +90,30 @@ func TestManagerTryAcquireCall(t *testing.T) {
 	bare := &Manager{}
 	if !bare.TryAcquireCall("u") {
 		t.Fatalf("手工构造且配额未初始化的 Manager 应直接放行")
+	}
+}
+
+func TestManagerUsesSharedQuotaBackendAndFailsClosed(t *testing.T) {
+	mgr := NewManager()
+	backend := &recordingQuotaBackend{allowed: true}
+	mgr.SetQuotaBackend(backend)
+	ctx := context.Background()
+
+	if !mgr.TryAcquireCallContext(ctx, "shared-user") {
+		t.Fatal("共享配额允许时应放行")
+	}
+	if backend.gotCtx != ctx || backend.userID != "shared-user" {
+		t.Fatalf("Manager 未正确透传上下文或用户: user=%q ctx=%v", backend.userID, backend.gotCtx)
+	}
+
+	backend.err = errors.New("redis unavailable")
+	if mgr.TryAcquireCallContext(ctx, "shared-user") {
+		t.Fatal("共享配额故障时应拒绝外部 LLM 调用，让调用方回退启发式")
+	}
+
+	backend.err = nil
+	backend.allowed = false
+	if mgr.TryAcquireCallContext(ctx, "shared-user") {
+		t.Fatal("共享配额拒绝时应返回 false")
 	}
 }

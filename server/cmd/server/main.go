@@ -28,6 +28,16 @@ func main() {
 	defer storage.Close()
 	log.Printf("存储后端: %s", storage.Backend())
 
+	sharedCtx, cancelShared := context.WithTimeout(context.Background(), 15*time.Second)
+	sharedState, err := bootstrap.ConfigureSharedState(sharedCtx)
+	cancelShared()
+	if err != nil {
+		storage.Close()
+		log.Fatalf("共享状态初始化失败: %v", err)
+	}
+	defer sharedState.Close()
+	log.Printf("共享状态后端: %s", sharedState.Backend())
+
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
 	// 可信代理：只信环境变量声明的反代（默认仅本机回环），否则 X-Forwarded-For 可被伪造绕过 IP 限流。
