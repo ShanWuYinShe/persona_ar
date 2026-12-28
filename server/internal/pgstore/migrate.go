@@ -7,8 +7,8 @@
 // pay 的 CompletePaidAtomic / CompleteRefundAtomic 可在同一事务内完成订单状态与 billing 余额/流水，
 // 但必须在接线时显式启用 pay.Service.EnableAtomicSettlement；默认文件路径仍走回调。
 // 文件数据迁移由 cmd/persona-import 先 dry-run 校验，再在空库中单事务导入。
-// 线上默认仍使用文件后端；完成接线、迁移导入与验收前不切换 DefaultStore/DefaultEngine
-// （见 docs/architecture/multi-instance.md）。
+// 运行时由 STORAGE_BACKEND=file|postgres 选择；postgres 模式会统一设置 DefaultStore/DefaultEngine
+// 并启用原子结算（见 docs/architecture/multi-instance.md）。
 // 切换初始化时需调用 SetTokenSecret 对齐文件 Store 的 HMAC 密钥（或由 config.Settings.AuthSecret 提供）。
 package pgstore
 

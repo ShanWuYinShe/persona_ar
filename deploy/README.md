@@ -55,6 +55,8 @@ ssh workwork-server 'cd /home/workuser/persona_ar/deploy && cp .env.example .env
 
 至少确认 `AR_DOMAIN=ar.chaoset.com`、`AR_IPV6=<SERVER_IPV6>`、`IMAGE_TAG`/`APP_VERSION`。真实 LLM/TTS key 只写服务器上的 `.env`，禁止入库。
 
+`STORAGE_BACKEND` 默认 `file`，保持单实例文件存储。切到 `postgres` 前必须先停写、备份并完成文件数据导入，再在 `deploy/.env` 配置 `DATABASE_URL` 与和旧部署相同的 `AUTH_SECRET`；限流、LLM 日配额和 Space 广播仍为进程内状态，Phase 2 完成前不要增加容器副本。Postgres 模式的业务数据需单独配置数据库备份/PITR，`backup.sh` 只覆盖文件与 TTS 缓存。切换步骤见 [多实例共享存储与部署评估](../docs/architecture/multi-instance.md)。
+
 ### 4. 构建并启动
 
 ```bash

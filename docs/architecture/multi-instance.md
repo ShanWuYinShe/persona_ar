@@ -1,11 +1,11 @@
 # 多实例共享存储与部署评估
 
-> 状态：设计评估 / 迁移路线；Phase 1 的 billing、pay、persona 仓储接口与 Postgres 实现已具备（尚未接线，线上仍为文件 Store + 单活）。
+> 状态：设计评估 / 迁移路线；Phase 1 的 billing、pay、persona Postgres 实现与运行时切换已具备。默认仍为文件后端；跨实例共享状态尚未完成，部署仍保持单活。
 > 相关：[跨项目支付中心设计评估](payment-center.md)。
 
 ## 结论
 
-- 当前 `persona-brain` 是**单活架构**：业务数据是 `deploy/data` 下的 JSON/JSONL 文件，限流、LLM 日配额、Space 房间和指标都在进程内存里。
+- 仓库默认仍是文件后端；显式设置 `STORAGE_BACKEND=postgres` 后，账号、账务、订单、记忆和对话状态进入同一个 Postgres。限流、LLM 日配额、Space 房间和在线广播仍在进程内存里，因此当前仍只能运行单实例。
 - 在共享存储改造完成前，**不要**把 `persona-brain` 扩成多副本或给 nginx 配多个上游：atomic rename 只能防单个文件写坏，防不了跨进程的读-改-写丢失与重复扣费。
 - 如果确实需要水平扩展，推荐目标：**Postgres（权威、可事务的业务数据）+ Redis（限流/配额/Space 协同）+ 可选共享 TTS 缓存**；按第 5 节分期迁移。
 
@@ -148,7 +148,7 @@ Postgres       Redis        共享缓存（可选）
 - 已抽 `billing.Backend`、`pay.Backend`、`persona.MemoryStore` / `persona.StateStore`，并提供版本化迁移、Postgres 实现及文件/Postgres 契约与并发测试；默认构造仍走文件后端，不改线上。
 - 已覆盖并发兑换、扣费、支付确认/退款、记忆原子去重与对话状态行锁更新。Postgres 的 `CompletePaidAtomic` / `CompleteRefundAtomic` 可在同一事务内完成订单状态与余额/流水，`pay.Service` 需显式调用 `EnableAtomicSettlement` 才启用；文件回调路径保持不变。
 - 已提供 `cmd/persona-import` 读取现有 `deploy/data`，先校验账号/流水/订单/退款一致性，再在空的目标库中单事务导入并回查数量与金额；默认 dry-run，不修改数据库。
-- `STORAGE_BACKEND` 切换与线上装配仍属于后续阶段。
+- 服务启动时按 `STORAGE_BACKEND=file|postgres` 装配全局存储：`postgres` 会连接并迁移数据库，把 billing、pay、persona 指向同一个 `pgstore`，要求显式 `DATABASE_URL` 与 `AUTH_SECRET`；`/healthz` 上报实际 `storage_backend`。
 - 验收：文件实现与 Postgres 实现的行为测试、Postgres 并发测试与真实 CI 集成测试全绿。
 
 ### Phase 2：Redis 共享状态
@@ -158,7 +158,7 @@ Postgres       Redis        共享缓存（可选）
 
 ### Phase 3：切换（维护窗口）
 
-- 停写/短暂维护窗口 → 备份 `deploy/data` → 导入脚本迁移 JSON/JSONL → 校验（账号数、余额合计、流水条数、订单状态）→ 设置 `STORAGE_BACKEND`/Redis 地址 → 启动 2 个实例并加 nginx 多上游 → 冒烟与对账。
+- 停写/短暂维护窗口 → 备份 `deploy/data` → 导入脚本迁移 JSON/JSONL → 校验（账号数、余额合计、流水条数、订单状态）→ 设置 `STORAGE_BACKEND=postgres` / `DATABASE_URL` / 相同的 `AUTH_SECRET` → 先以单实例启动并冒烟对账；Phase 2 完成前不要增加副本或 nginx 多上游。
 - 回滚：保留文件数据与旧镜像；若切换后发现异常，停新实例、切回文件后端（切换后新写入的数据需按切换方案处理，因此窗口内应避免新写入或设计双写）。
 
 #### 文件数据导入
@@ -180,6 +180,18 @@ go run ./cmd/persona-import -data-root ../deploy/data -apply
 - 账号当前余额必须与 `ledger.jsonl` 的逐账号累计一致，每条流水的 `balance_after` 也必须连续；订单的 `refunded_fen` 必须等于成功退款合计，否则拒绝导入。
 - 历史重复记忆按 `user/persona/category/content` 合并并保留较高 importance 与较新时间戳；缺失/重复邀请码和旧 `token_version` 会按现行规则补齐。
 - `auth_secret` 与 `tts_cache/` 不导入。切换前必须通过环境变量配置与旧部署相同的 `AUTH_SECRET`，否则已登录 token 会失效；TTS 缓存按需重建。
+
+#### 运行时切换
+
+`STORAGE_BACKEND` 默认 `file`。切到 Postgres 时需同时配置：
+
+- `STORAGE_BACKEND=postgres`
+- `DATABASE_URL`：独立业务库连接串，只放在部署环境变量或未入库的 `.env`
+- `AUTH_SECRET`：与切库前文件部署相同的 HMAC 密钥；Postgres 模式不读取文件版 `auth_secret`
+
+启动时会自动执行版本化迁移；失败则拒绝启动，不回落文件后端。可通过 `GET /healthz` 的 `storage_backend` 核对实际后端。切库后新写入只进入 Postgres，回滚时必须按维护窗口方案处理切换后的新数据，不能直接把文件副本当作最新数据。
+
+启用 Postgres 后，`deploy/backup.sh` 只覆盖旧文件/TTS 缓存，不再覆盖账号、账务与对话事实；上线前必须为该数据库配置独立备份与恢复演练（推荐 PITR）。
 
 ### Phase 4：下线旧文件写路径
 

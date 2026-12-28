@@ -136,6 +136,9 @@ type Store struct {
 var DefaultStore Backend
 
 func init() {
+	if config.Settings.NormalizedStorageBackend() != "file" {
+		return
+	}
 	DefaultStore = NewDefaultStore()
 }
 

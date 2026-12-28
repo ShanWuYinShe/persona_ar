@@ -3,8 +3,8 @@ package billing
 import "time"
 
 // Backend 是账号/计费/公告/管理审计领域的持久层契约。
-// 当前生产实现是本地文件 Store；按 docs/architecture/multi-instance.md 的 Phase 1，
-// 后续会接入 Postgres 实现并在验证通过后替换 billing.DefaultStore。
+// 默认实现是本地文件 Store；STORAGE_BACKEND=postgres 时启动引导器会把 DefaultStore
+// 切换到 internal/pgstore.Store。
 type Backend interface {
 	// 运营公告
 	CreateAnnouncement(actor, title, body string, startsAt, endsAt *time.Time) (*Announcement, error)

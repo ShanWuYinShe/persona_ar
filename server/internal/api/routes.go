@@ -37,15 +37,16 @@ func RegisterRoutes(r *gin.Engine) {
 			llmMode = "heuristic"
 		}
 		c.JSON(http.StatusOK, gin.H{
-			"status":         "healthy",
-			"service":        "persona-ar-brain-go",
-			"version":        ServerVersion,
-			"build_commit":   BuildCommit,
-			"go_version":     runtime.Version(),
-			"uptime_seconds": int64(time.Since(serviceStartedAt).Seconds()),
-			"llm_mode":       llmMode,
-			"tts_provider":   tts.DefaultSynthesizer.Provider(),
-			"asr_provider":   asr.DefaultManager.GetConfig().Provider,
+			"status":          "healthy",
+			"service":         "persona-ar-brain-go",
+			"version":         ServerVersion,
+			"build_commit":    BuildCommit,
+			"go_version":      runtime.Version(),
+			"uptime_seconds":  int64(time.Since(serviceStartedAt).Seconds()),
+			"llm_mode":        llmMode,
+			"tts_provider":    tts.DefaultSynthesizer.Provider(),
+			"asr_provider":    asr.DefaultManager.GetConfig().Provider,
+			"storage_backend": config.Settings.NormalizedStorageBackend(),
 		})
 	})
 
