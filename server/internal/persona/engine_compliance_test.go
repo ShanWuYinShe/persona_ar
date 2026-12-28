@@ -43,3 +43,19 @@ func TestExportUserStatesSnapshotAndDelete(t *testing.T) {
 		t.Fatalf("重新加载后 u2 的状态应保留")
 	}
 }
+
+func TestDeleteUserStatesClearsActivePersonaWithoutState(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "states.json")
+	e := NewEngine(path)
+	if !e.SwitchUserPersona("u1", "luna") {
+		t.Fatal("切换活跃角色失败")
+	}
+	if n := e.DeleteUserStates("u1"); n != 0 {
+		t.Fatalf("尚无聊天状态时删除计数应为 0，实际 %d", n)
+	}
+
+	reloaded := NewEngine(path)
+	if got := reloaded.GetActivePersonaID("u1"); got != "hoshino" {
+		t.Fatalf("注销清理应持久化删除活跃角色选择，实际仍为 %q", got)
+	}
+}

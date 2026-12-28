@@ -236,6 +236,7 @@ type Engine struct {
 	userStates        map[string]*UserState // key: userID_personaID
 	userActivePersona map[string]string     // key: userID -> personaID
 	mu                sync.RWMutex
+	store             StateStore
 }
 
 var DefaultEngine *Engine
@@ -254,6 +255,12 @@ func NewEngine(storagePath string) *Engine {
 	}
 	e.loadFromDisk()
 	return e
+}
+
+// NewEngineWithStore 创建由共享状态存储承载的引擎。
+// LLM/TTS/人设解析逻辑不变，对话状态读取与每轮原子更新委托给 StateStore。
+func NewEngineWithStore(store StateStore) *Engine {
+	return &Engine{store: store}
 }
 
 func (e *Engine) loadFromDisk() {
@@ -316,6 +323,18 @@ func (e *Engine) saveToDiskLocked() {
 }
 
 func (e *Engine) GetActivePersonaID(userID string) string {
+	if e.store != nil {
+		pid, err := e.store.ActivePersona(userID)
+		if err != nil {
+			log.Printf("[persona] 读取活跃角色失败: %v", err)
+			return "hoshino"
+		}
+		if pid != "" {
+			return pid
+		}
+		return "hoshino"
+	}
+
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	if pid, ok := e.userActivePersona[userID]; ok && pid != "" {
@@ -325,15 +344,23 @@ func (e *Engine) GetActivePersonaID(userID string) string {
 }
 
 func (e *Engine) SwitchUserPersona(userID, personaID string) bool {
+	if _, ok := PersonaRegistry[personaID]; !ok {
+		return false
+	}
+	if e.store != nil {
+		if err := e.store.SetActivePersona(userID, personaID); err != nil {
+			log.Printf("[persona] 保存活跃角色失败: %v", err)
+			return false
+		}
+		return true
+	}
+
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	if _, ok := PersonaRegistry[personaID]; ok {
-		e.userActivePersona[userID] = personaID
-		e.saveToDiskLocked()
-		return true
-	}
-	return false
+	e.userActivePersona[userID] = personaID
+	e.saveToDiskLocked()
+	return true
 }
 
 func (e *Engine) resolvePersonaLocked(userID, personaID string) string {
@@ -346,32 +373,57 @@ func (e *Engine) resolvePersonaLocked(userID, personaID string) string {
 	return "hoshino"
 }
 
+// NewUserState 返回尚未落库的默认角色状态；文件与共享存储后端共用同一初始值。
+func NewUserState(userID, personaID string) *UserState {
+	return &UserState{
+		UserID:        userID,
+		PersonaID:     personaID,
+		Affinity:      15,
+		Mood:          "好奇而轻快",
+		DialogueCount: 0,
+		History:       make([]map[string]string, 0),
+	}
+}
+
 func (e *Engine) getOrCreateStateLocked(userID, personaID string) *UserState {
 	pid := e.resolvePersonaLocked(userID, personaID)
 	key := fmt.Sprintf("%s_%s", userID, pid)
 	if state, ok := e.userStates[key]; ok {
 		return state
 	}
-	state := &UserState{
-		UserID:        userID,
-		PersonaID:     pid,
-		Affinity:      15,
-		Mood:          "好奇而轻快",
-		DialogueCount: 0,
-		History:       make([]map[string]string, 0),
-	}
+	state := NewUserState(userID, pid)
 	e.userStates[key] = state
 	return state
 }
 
 // GetUserState 返回当前用户状态的线程安全快照副本。
 func (e *Engine) GetUserState(userID, personaID string) *UserState {
+	if e.store != nil {
+		state, err := e.store.LoadUserState(userID, personaID)
+		if err == nil && state != nil {
+			return state
+		}
+		log.Printf("[persona] 读取对话状态失败: %v", err)
+		pid := personaID
+		if pid == "" {
+			pid = e.GetActivePersonaID(userID)
+		}
+		return NewUserState(userID, pid)
+	}
+
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.getOrCreateStateLocked(userID, personaID).clone()
 }
 
 func (e *Engine) ResetUserState(userID string) {
+	if e.store != nil {
+		if err := e.store.ResetUserState(userID); err != nil {
+			log.Printf("[persona] 重置对话状态失败: %v", err)
+		}
+		return
+	}
+
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
@@ -384,6 +436,15 @@ func (e *Engine) ResetUserState(userID string) {
 // ExportUserStates 返回该用户全部 persona 的对话状态快照（含历史消息），用于账号数据导出；
 // 不创建新状态。按 persona_id 排序保证输出稳定。
 func (e *Engine) ExportUserStates(userID string) []*UserState {
+	if e.store != nil {
+		states, err := e.store.ExportUserStates(userID)
+		if err != nil {
+			log.Printf("[persona] 导出对话状态失败: %v", err)
+			return []*UserState{}
+		}
+		return states
+	}
+
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	out := make([]*UserState, 0, 1)
@@ -402,6 +463,14 @@ func (e *Engine) DeleteUserStates(userID string) int {
 	if strings.TrimSpace(userID) == "" {
 		return 0
 	}
+	if e.store != nil {
+		n, err := e.store.DeleteUserStates(userID)
+		if err != nil {
+			log.Printf("[persona] 删除用户对话状态失败: %v", err)
+		}
+		return n
+	}
+
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	removed := 0
@@ -411,8 +480,9 @@ func (e *Engine) DeleteUserStates(userID string) int {
 			removed++
 		}
 	}
+	_, activeRemoved := e.userActivePersona[userID]
 	delete(e.userActivePersona, userID)
-	if removed > 0 {
+	if removed > 0 || activeRemoved {
 		e.saveToDiskLocked()
 	}
 	return removed
@@ -428,7 +498,7 @@ func (e *Engine) resolveActivePersona(userID string) PersonaDefinition {
 }
 
 // 解析优先级：注册表人设 > 请求携带的动态人设（persona_name/persona_desc 任一非空）> 现有回退（active 人设/hoshino）。
-func (e *Engine) resolvePersonaDefinitionLocked(userID, personaID, personaName, personaDesc string) PersonaDefinition {
+func (e *Engine) resolvePersonaDefinition(userID, personaID, personaName, personaDesc string) PersonaDefinition {
 	trimmed := strings.TrimSpace(personaID)
 	if trimmed != "" {
 		if persona, ok := PersonaRegistry[trimmed]; ok {
@@ -438,7 +508,7 @@ func (e *Engine) resolvePersonaDefinitionLocked(userID, personaID, personaName, 
 	if sanitizePersonaField(personaName, maxPersonaNameRunes) != "" || sanitizePersonaField(personaDesc, maxPersonaDescRunes) != "" {
 		return dynamicPersonaDefinition(trimmed, personaName, personaDesc)
 	}
-	activePid := e.userActivePersona[userID]
+	activePid := e.GetActivePersonaID(userID)
 	if persona, ok := PersonaRegistry[activePid]; ok {
 		return persona
 	}
@@ -446,11 +516,8 @@ func (e *Engine) resolvePersonaDefinitionLocked(userID, personaID, personaName, 
 }
 
 func (e *Engine) prepareTurnSnapshot(userID, personaID, personaName, personaDesc string) (PersonaDefinition, *UserState) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-
-	persona := e.resolvePersonaDefinitionLocked(userID, personaID, personaName, personaDesc)
-	state := e.getOrCreateStateLocked(userID, persona.ID)
+	persona := e.resolvePersonaDefinition(userID, personaID, personaName, personaDesc)
+	state := e.GetUserState(userID, persona.ID)
 	return persona, state.clone()
 }
 
@@ -500,6 +567,23 @@ func appendHistoryTurnLocked(state *UserState, userMsg, assistantMsg string) {
 	}
 }
 
+func (e *Engine) applyTurn(userID, personaID string, update StateTurnUpdate) (int, string, error) {
+	if e.store != nil {
+		state, err := e.store.ApplyTurn(userID, personaID, update)
+		if err != nil {
+			return 0, "", err
+		}
+		return state.Affinity, state.Mood, nil
+	}
+
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	state := e.getOrCreateStateLocked(userID, personaID)
+	ApplyTurnToState(state, update)
+	e.saveToDiskLocked()
+	return state.Affinity, state.Mood, nil
+}
+
 func (e *Engine) Chat(userID, message string) (*model.ChatResponse, error) {
 	return e.ChatWithPersona(context.Background(), userID, "", message)
 }
@@ -514,7 +598,7 @@ func (e *Engine) ChatWithPersona(ctx context.Context, userID, personaID, message
 
 // ChatWithPersonaVoice 在 ChatWithPersona 基础上支持请求级 voice/gender 与人设字段：
 // voice 合法时优先使用，否则依次回退人设音色与性别默认音色（见 resolveRequestVoice）；
-// persona_name/persona_desc 仅对注册表外 personaID 生效（见 resolvePersonaDefinitionLocked）。
+// persona_name/persona_desc 仅对注册表外 personaID 生效（见 resolvePersonaDefinition）。
 func (e *Engine) ChatWithPersonaVoice(ctx context.Context, userID, personaID, message, voice, gender, personaName, personaDesc string) (*model.ChatResponse, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -809,20 +893,19 @@ func (e *Engine) heuristicChat(ctx context.Context, userID string, persona Perso
 		}
 	}
 
-	e.mu.Lock()
-	state := e.getOrCreateStateLocked(userID, persona.ID)
-	state.DialogueCount++
-	state.Affinity += affinityDelta + prefBonus
-	if mood != "" {
-		state.Mood = mood
-	} else {
-		state.Mood = moodForEmotion(emotion)
+	if mood == "" {
+		mood = moodForEmotion(emotion)
 	}
-	appendHistoryTurnLocked(state, message, text)
-	currAffinity := state.Affinity
-	currMood := state.Mood
-	e.saveToDiskLocked()
-	e.mu.Unlock()
+	currAffinity, currMood, err := e.applyTurn(userID, persona.ID, StateTurnUpdate{
+		AffinityDelta:    affinityDelta + prefBonus,
+		Mood:             mood,
+		SetMood:          true,
+		UserMessage:      message,
+		AssistantMessage: text,
+	})
+	if err != nil {
+		return nil, err
+	}
 
 	audioBase64 := tts.DefaultSynthesizer.SynthesizeContext(ctx, text, voice, emotion, currAffinity)
 	if err := ctx.Err(); err != nil {
@@ -868,9 +951,7 @@ func (e *Engine) TouchWithPersona(userID, personaID string, part model.TouchPart
 
 // TouchWithPersonaVoice 在 TouchWithPersona 基础上支持请求级 voice/gender 与人设字段（解析规则同 Chat）。
 func (e *Engine) TouchWithPersonaVoice(userID, personaID, voice, gender, personaName, personaDesc string, part model.TouchPart) (*model.TouchResponse, error) {
-	e.mu.Lock()
-	persona := e.resolvePersonaDefinitionLocked(userID, personaID, personaName, personaDesc)
-	e.mu.Unlock()
+	persona := e.resolvePersonaDefinition(userID, personaID, personaName, personaDesc)
 	resolvedVoice := resolveRequestVoice(personaID, persona, voice, gender)
 
 	var text string
@@ -949,14 +1030,14 @@ func (e *Engine) TouchWithPersonaVoice(userID, personaID, voice, gender, persona
 		}
 	}
 
-	e.mu.Lock()
-	state := e.getOrCreateStateLocked(userID, persona.ID)
-	state.DialogueCount++
-	state.Affinity += delta
-	appendHistoryTurnLocked(state, fmt.Sprintf("[触碰了角色的 %s]", string(part)), text)
-	currAffinity := state.Affinity
-	e.saveToDiskLocked()
-	e.mu.Unlock()
+	currAffinity, _, err := e.applyTurn(userID, persona.ID, StateTurnUpdate{
+		AffinityDelta:    delta,
+		UserMessage:      fmt.Sprintf("[触碰了角色的 %s]", string(part)),
+		AssistantMessage: text,
+	})
+	if err != nil {
+		return nil, err
+	}
 
 	audioBase64 := tts.DefaultSynthesizer.Synthesize(text, resolvedVoice, emotion, currAffinity)
 
@@ -1129,20 +1210,20 @@ func (e *Engine) commitLLMResponse(ctx context.Context, userID string, persona P
 		}
 	}
 
-	e.mu.Lock()
-	state := e.getOrCreateStateLocked(userID, persona.ID)
-	state.DialogueCount++
-	state.Affinity += 2 + prefBonus
-	if moodOverride != "" {
-		state.Mood = moodOverride
-	} else {
-		state.Mood = moodForEmotion(emotion)
+	mood := moodOverride
+	if mood == "" {
+		mood = moodForEmotion(emotion)
 	}
-	appendHistoryTurnLocked(state, userMessage, cleanText)
-	currAffinity := state.Affinity
-	currMood := state.Mood
-	e.saveToDiskLocked()
-	e.mu.Unlock()
+	currAffinity, currMood, err := e.applyTurn(userID, persona.ID, StateTurnUpdate{
+		AffinityDelta:    2 + prefBonus,
+		Mood:             mood,
+		SetMood:          true,
+		UserMessage:      userMessage,
+		AssistantMessage: cleanText,
+	})
+	if err != nil {
+		return nil, err
+	}
 
 	audioBase64 := tts.DefaultSynthesizer.SynthesizeContext(ctx, cleanText, voice, emotion, currAffinity)
 	if err := ctx.Err(); err != nil {
@@ -1247,16 +1328,16 @@ func (e *Engine) heuristicVisionChat(ctx context.Context, userID string, persona
 		emotion, action, expr = model.EmotionJoy, model.ActionJump, "SMILE"
 	}
 
-	e.mu.Lock()
-	state := e.getOrCreateStateLocked(userID, persona.ID)
-	state.DialogueCount++
-	state.Affinity += 3
-	state.Mood = "实景视野交互"
-	appendHistoryTurnLocked(state, prompt, text)
-	currAffinity := state.Affinity
-	currMood := state.Mood
-	e.saveToDiskLocked()
-	e.mu.Unlock()
+	currAffinity, currMood, err := e.applyTurn(userID, persona.ID, StateTurnUpdate{
+		AffinityDelta:    3,
+		Mood:             "实景视野交互",
+		SetMood:          true,
+		UserMessage:      prompt,
+		AssistantMessage: text,
+	})
+	if err != nil {
+		return nil, err
+	}
 
 	audioBase64 := tts.DefaultSynthesizer.SynthesizeContext(ctx, text, voice, emotion, currAffinity)
 	if err := ctx.Err(); err != nil {
