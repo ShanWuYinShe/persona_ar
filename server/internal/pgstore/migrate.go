@@ -1,10 +1,12 @@
 // Package pgstore 是 Phase 1 的 Postgres 持久层实现（文件 Store 仍为当前生产实现）。
 //
 // 当前已实现完整 billing.Backend：账号/令牌、余额/流水、兑换码、会员/签到、公告、管理审计；
-// 以及完整 pay.Backend：充值订单、支付确认、退款与退款失败状态机；两项均有编译期接口断言。
+// 完整 pay.Backend：充值订单、支付确认、退款与退款失败状态机；
+// 以及 persona.MemoryStore / persona.StateStore：长期记忆与对话状态。
+// 这些契约均有编译期接口断言。
 // pay 与 billing 各自独立存储，跨域入账/扣款的事务边界要在接线时用同一事务统一。
-// persona 记忆/对话状态以及 pay.Service 的 Store 注入仍是文件路径；全部完成并通过验收前不切
-// billing.DefaultStore（见 docs/architecture/multi-instance.md）。
+// 线上默认仍使用文件后端；完成接线、迁移导入与验收前不切换 DefaultStore/DefaultEngine
+// （见 docs/architecture/multi-instance.md）。
 // 切换初始化时需调用 SetTokenSecret 对齐文件 Store 的 HMAC 密钥（或由 config.Settings.AuthSecret 提供）。
 package pgstore
 

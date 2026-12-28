@@ -9,9 +9,7 @@ import (
 
 func resolvePersonaForTest(t *testing.T, e *Engine, userID, personaID, personaName, personaDesc string) PersonaDefinition {
 	t.Helper()
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.resolvePersonaDefinitionLocked(userID, personaID, personaName, personaDesc)
+	return e.resolvePersonaDefinition(userID, personaID, personaName, personaDesc)
 }
 
 // TestRegistryPromptsShareTagSuffix 确保注册表四人设提示词都以共用后缀结尾，

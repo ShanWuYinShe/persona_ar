@@ -3,6 +3,7 @@ package persona
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -25,6 +26,7 @@ type MemoryManager struct {
 	storagePath string
 	memories    map[string][]model.MemoryItem // userID -> []MemoryItem
 	mu          sync.RWMutex
+	store       MemoryStore
 }
 
 var DefaultMemoryManager *MemoryManager
@@ -45,6 +47,12 @@ func NewMemoryManager(storagePath string) *MemoryManager {
 	}
 	mgr.loadOrInit()
 	return mgr
+}
+
+// NewMemoryManagerWithStore 创建由共享存储承载的长期记忆管理器。
+// 召回、偏好抽取与排序仍复用 MemoryManager 的领域逻辑，持久层只负责原子读写。
+func NewMemoryManagerWithStore(store MemoryStore) *MemoryManager {
+	return &MemoryManager{store: store}
 }
 
 func (m *MemoryManager) loadOrInit() {
@@ -140,6 +148,14 @@ func (m *MemoryManager) initDefaultMemories() {
 // 本去重不回溯清理：历史文件里可能已有的重复条目原样保留（用户可手动删），
 // 本次只保证未来不再新增重复，不删除任何既有数据。
 func (m *MemoryManager) AddMemory(userID, personaID, content, category string, importance int) model.MemoryItem {
+	if m.store != nil {
+		item, err := m.store.UpsertMemory(userID, personaID, content, category, importance)
+		if err != nil {
+			log.Printf("[persona] 保存记忆失败: %v", err)
+		}
+		return item
+	}
+
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -176,6 +192,14 @@ func (m *MemoryManager) DeleteUserMemories(userID string) int {
 	if strings.TrimSpace(userID) == "" {
 		return 0
 	}
+	if m.store != nil {
+		n, err := m.store.DeleteUserMemories(userID)
+		if err != nil {
+			log.Printf("[persona] 删除用户记忆失败: %v", err)
+		}
+		return n
+	}
+
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	n := len(m.memories[userID])
@@ -188,6 +212,14 @@ func (m *MemoryManager) DeleteUserMemories(userID string) int {
 }
 
 func (m *MemoryManager) DeleteMemory(userID, memoryID string) bool {
+	if m.store != nil {
+		ok, err := m.store.DeleteMemory(userID, memoryID)
+		if err != nil {
+			log.Printf("[persona] 删除记忆失败: %v", err)
+		}
+		return ok
+	}
+
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -256,10 +288,20 @@ func sortMemoriesByPriority(items []model.MemoryItem) {
 }
 
 func (m *MemoryManager) GetMemories(userID, personaID string, limit int) []model.MemoryItem {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
+	var userList []model.MemoryItem
+	if m.store != nil {
+		var err error
+		userList, err = m.store.ListMemories(userID, personaID)
+		if err != nil {
+			log.Printf("[persona] 读取记忆失败: %v", err)
+			return []model.MemoryItem{}
+		}
+	} else {
+		m.mu.RLock()
+		defer m.mu.RUnlock()
+		userList = m.memories[userID]
+	}
 
-	userList := m.memories[userID]
 	filtered := make([]model.MemoryItem, 0, len(userList))
 	for _, item := range userList {
 		if personaID == "" || item.PersonaID == personaID {
@@ -357,5 +399,8 @@ func (m *MemoryManager) GetContextPromptFragmentWithRecall(userID, personaID, cu
 }
 
 func (m *MemoryManager) GetStoragePath() string {
+	if m.store != nil {
+		return ""
+	}
 	return m.storagePath
 }

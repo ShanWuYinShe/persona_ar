@@ -1,6 +1,6 @@
 # 多实例共享存储与部署评估
 
-> 状态：设计评估 / 迁移路线；Phase 1 的仓储接口与 Postgres 实现已在代码中开始落地（尚未接线，线上仍为文件 Store + 单活）。
+> 状态：设计评估 / 迁移路线；Phase 1 的 billing、pay、persona 仓储接口与 Postgres 实现已具备（尚未接线，线上仍为文件 Store + 单活）。
 > 相关：[跨项目支付中心设计评估](payment-center.md)。
 
 ## 结论
@@ -145,8 +145,9 @@ Postgres       Redis        共享缓存（可选）
 
 ### Phase 1：仓储层 + Postgres 双实现
 
-- 抽接口、写迁移与 Postgres 实现、契约/并发测试；不改线上。
-- 验收：文件实现与 Postgres 实现跑同一套 API 测试；并发兑换/扣费/退款/回调测试全绿。
+- 已抽 `billing.Backend`、`pay.Backend`、`persona.MemoryStore` / `persona.StateStore`，并提供版本化迁移、Postgres 实现及文件/Postgres 契约与并发测试；默认构造仍走文件后端，不改线上。
+- 已覆盖并发兑换、扣费、支付确认/退款、记忆原子去重与对话状态行锁更新。跨域订单确认到账务入账的事务编排、JSON/JSONL 导入与切换开关仍属于接线阶段。
+- 验收：文件实现与 Postgres 实现的行为测试、Postgres 并发测试与真实 CI 集成测试全绿。
 
 ### Phase 2：Redis 共享状态
 
