@@ -128,9 +128,18 @@ jobs:
             python3 -c 'import json,sys; c=json.load(sys.stdin)["services"]; assert c["persona-brain"]["image"] == "ghcr.io/shanwuyinshe/persona-ar-brain:v2.4.0"; assert c["nginx"]["image"] == "ghcr.io/shanwuyinshe/persona-ar-nginx:v2.4.0"'
           echo "OK: deploy compose 支持 GHCR 镜像、2 副本且未固定 container_name"
 
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
       - name: Build server Docker image
         run: |
-          docker build -t persona-ar-server:test --build-arg APP_VERSION=${GITHUB_SHA::7} --build-arg APP_COMMIT=${GITHUB_SHA} ./server
+          docker buildx build \
+            --load \
+            --tag persona-ar-server:test \
+            --build-arg APP_VERSION=${GITHUB_SHA::7} \
+            --build-arg APP_COMMIT=${GITHUB_SHA} \
+            --cache-from type=gha,scope=persona-server \
+            --cache-to type=gha,mode=max,scope=persona-server \
+            ./server
 
   build-android:
     name: Android Build Validation
