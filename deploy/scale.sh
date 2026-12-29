@@ -5,6 +5,10 @@ set -euo pipefail
 
 BASE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 COMPOSE_FILE="${BASE_DIR}/docker-compose.yml"
+# shellcheck disable=SC2034
+ENV_FILE="${BASE_DIR}/.env"
+# shellcheck disable=SC1091
+source "${BASE_DIR}/compose-env.sh"
 TARGET="${1:-${BRAIN_REPLICAS:-}}"
 
 if ! [[ "${TARGET}" =~ ^[1-9][0-9]*$ ]]; then
@@ -17,11 +21,17 @@ if ! docker compose version >/dev/null 2>&1; then
 fi
 
 compose() {
-  BRAIN_REPLICAS="${TARGET}" docker compose -f "${COMPOSE_FILE}" "$@"
+  local compose_files
+  compose_files=(-f "${COMPOSE_FILE}")
+  if shared_data_enabled; then
+    compose_files+=(-f "${SHARED_COMPOSE_FILE}")
+  fi
+  BRAIN_REPLICAS="${TARGET}" docker compose "${compose_files[@]}" "$@"
 }
 
 if [ "${TARGET}" -gt 1 ]; then
   echo "校验多副本前置配置（STORAGE_BACKEND=postgres + SHARED_STATE_BACKEND=redis）..."
+  # shellcheck disable=SC2016
   compose run --rm --no-deps --entrypoint /bin/sh persona-brain -c '
     fail=0
     [ "${STORAGE_BACKEND:-}" = "postgres" ] || { echo "STORAGE_BACKEND 必须为 postgres" >&2; fail=1; }

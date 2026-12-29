@@ -1,0 +1,89 @@
+# PersonaAR 专用共享数据叠加编排（可选）。
+# 用法：
+#   docker compose -f docker-compose.yml -f docker-compose.shared.yml ...
+# 仅加入 internal 数据网络，不发布数据库端口，也不复用其他站点的 Postgres/Redis。
+
+services:
+  persona-brain:
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      edge: {}
+      data: {}
+
+  postgres:
+    image: ${POSTGRES_IMAGE:-postgres:18.4-alpine}
+    restart: unless-stopped
+    stop_grace_period: 30s
+    security_opt:
+      - "no-new-privileges:true"
+    environment:
+      - TZ=Asia/Shanghai
+      - POSTGRES_DB=${POSTGRES_DB:?POSTGRES_DB 未设置}
+      - POSTGRES_USER=${POSTGRES_USER:?POSTGRES_USER 未设置}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD 未设置}
+    volumes:
+      # PostgreSQL 18 官方镜像将数据卷声明在 /var/lib/postgresql。
+      - postgres_data:/var/lib/postgresql
+    networks:
+      - data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+          cpus: "1.0"
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  redis:
+    image: ${REDIS_IMAGE:-redis:8.4-alpine}
+    restart: unless-stopped
+    security_opt:
+      - "no-new-privileges:true"
+    environment:
+      - TZ=Asia/Shanghai
+      - REDIS_PASSWORD=${REDIS_PASSWORD:?REDIS_PASSWORD 未设置}
+    command:
+      - sh
+      - -c
+      - exec redis-server --appendonly yes --appendfsync everysec --requirepass "$$REDIS_PASSWORD"
+    volumes:
+      - redis_data:/data
+    networks:
+      - data
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: "0.5"
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  postgres_data:
+  redis_data:
+
+networks:
+  data:
+    internal: true

@@ -6,6 +6,8 @@ set -euo pipefail
 BASE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 COMPOSE_FILE="${BASE_DIR}/docker-compose.yml"
 ENV_FILE="${BASE_DIR}/.env"
+# shellcheck disable=SC1091
+source "${BASE_DIR}/compose-env.sh"
 TAG="${1:-}"
 REPLICAS="${2:-1}"
 TMP_ENV_FILE=""
@@ -66,8 +68,16 @@ persist_env() {
 }
 
 export IMAGE_TAG="${TAG}"
-echo "拉取 persona-brain / nginx 镜像：${TAG}"
-docker compose -f "${COMPOSE_FILE}" pull persona-brain nginx
+compose_files=(-f "${COMPOSE_FILE}")
+pull_services=(persona-brain nginx)
+if shared_data_enabled; then
+  compose_files+=(-f "${SHARED_COMPOSE_FILE}")
+  pull_services+=(postgres redis)
+  echo "拉取 persona-brain / nginx / postgres / redis 镜像：${TAG}"
+else
+  echo "拉取 persona-brain / nginx 镜像：${TAG}"
+fi
+docker compose "${compose_files[@]}" pull "${pull_services[@]}"
 
 # 复用扩缩脚本的前置校验、健康等待、nginx reload 与 DNS 检查。
 "${BASE_DIR}/scale.sh" "${REPLICAS}"

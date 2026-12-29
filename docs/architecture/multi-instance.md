@@ -1,6 +1,6 @@
 # 多实例共享存储与部署评估
 
-> 状态：设计评估 / 迁移路线；Phase 1 Postgres、Phase 2 Redis、可扩缩 Compose/nginx 与 GHCR 镜像发布/拉取编排均已具备。默认仍为单副本，扩副本需按验收清单单独执行。
+> 状态：设计评估 / 迁移路线；Phase 1 Postgres、Phase 2 Redis、可扩缩 Compose/nginx、GHCR 镜像发布/拉取，以及独立共享数据栈/导入/备份脚本均已具备。默认仍为 file + memory 单副本，切换与扩副本需按维护窗口和验收清单单独执行。
 > 相关：[跨项目支付中心设计评估](payment-center.md)。
 
 ## 结论
@@ -14,10 +14,12 @@
 ### 1.1 部署拓扑
 
 - `deploy/docker-compose.yml`：默认 `BRAIN_REPLICAS=1` 个 `persona-brain` + 单个 `nginx`（edge/ipvlan 网络）；不固定 `container_name`，Compose 可按副本参数创建同名服务实例。数据通过 `./data:/app/data`、`./secrets:/run/secrets:ro` 绑定挂载。
+- `deploy/docker-compose.shared.yml`：可选叠加栈，启动本站独立 `postgres:18.4-alpine` 与 `redis:8.4-alpine`；只加入 `internal: true` 的 `data` 网络，不发布端口，数据落 `postgres_data` / `redis_data` 命名卷，不复用其他项目的数据库。
 - nginx 用变量形式解析 `persona-brain:8000`；官方代理模块在多 A 记录间 round-robin，resolver 5s 缓存并在扩缩后 reload。
 - `deploy/scale.sh` 在 2+ 副本前校验 Postgres/Redis 环境，扩容后逐个等待 healthy、reload nginx 并核对 DNS 地址数；回缩到 1 副本不需要共享后端。
-- `.github/workflows/container-images.yml` 在 PR 构建、在 `main`/`v*` tag 推送 GHCR；`deploy/pull.sh` 按目标 tag 拉取并复用扩缩脚本完成健康/DNS 校验。
-- `/metrics`、`/healthz` 都是单进程视图；`deploy/backup.sh` 打包整个 `deploy/data`（需自行加 cron）。
+- `.github/workflows/container-images.yml` 在 PR 构建、在 `main`/`v*` tag 推送 GHCR；`deploy/pull.sh` 按目标 tag 拉取（共享栈模式同时拉取 Postgres/Redis）并复用扩缩脚本完成健康/DNS 校验。
+- server 运行镜像内置 `/app/persona-import`；`deploy/import-files.sh` 在应用停止时执行 dry-run/apply，`deploy/backup-postgres.sh` 对专用 Postgres 做 `pg_dump --format=custom` 与保留轮转。
+- `/metrics`、`/healthz` 都是单进程视图；`deploy/backup.sh` 打包 `deploy/data`，`deploy/backup-postgres.sh` 备份业务数据库（需自行加 cron）。
 
 ### 1.2 持久化数据（均位于 `deploy/data`，由单进程互斥锁保护）
 
@@ -55,7 +57,7 @@
 
 ### 1.5 已具备的配套
 
-- `/metrics` 与 `/healthz` 可用于单实例监控；`deploy/backup.sh` 提供数据备份基础。
+- `/metrics` 与 `/healthz` 可用于单实例监控；`deploy/backup.sh` 与 `deploy/backup-postgres.sh` 分别覆盖文件缓存与数据库事实。
 - 对话/记忆/好感度已按登录账号 id 隔离（2026-12 合规修复），数据可按账号分区，便于后续导入数据库。
 
 ## 2. 方案对比
@@ -161,23 +163,25 @@ Postgres       Redis        共享缓存（可选）
 
 ### Phase 3：切换（维护窗口）
 
-- 停写/短暂维护窗口 → 备份 `deploy/data` → 导入脚本迁移 JSON/JSONL → 校验（账号数、余额合计、流水条数、订单状态）→ 设置 `STORAGE_BACKEND=postgres` / `DATABASE_URL` / 相同的 `AUTH_SECRET`，同时配置 `SHARED_STATE_BACKEND=redis` / `REDIS_URL` / `REDIS_KEY_PREFIX` → 先以单实例启动并冒烟对账，再按双实例验收清单扩副本。
+- 预先拉取数据库镜像 → 停写并备份 `deploy/data` → `import-files.sh` dry-run/apply 迁移 JSON/JSONL → 核对账号数、余额合计、流水与订单 → 设置 `STORAGE_BACKEND=postgres` / `DATABASE_URL` / 相同 `AUTH_SECRET` 与 `SHARED_STATE_BACKEND=redis` / `REDIS_URL` / `REDIS_KEY_PREFIX` → 单实例启动并冒烟对账 → `backup-postgres.sh` 留存基线备份 → 按双实例验收清单扩副本。
+- 使用仓库自带数据栈时设置 `COMPOSE_SHARED_DATA=1`，由脚本自动叠加 `docker-compose.shared.yml`；连接外部/托管实例时保持 `0`，直接填写外部 DSN。
 - 扩缩命令：`deploy/scale.sh 2` / `deploy/scale.sh 1`；脚本会等待全部副本健康，reload nginx 并验证 `persona-brain` DNS 地址数。nginx 多上游由 Compose 服务 DNS + `resolver` 动态解析，不再使用固定上游 IP。
 - 镜像部署：CI 生成 `ghcr.io/shanwuyinshe/persona-ar-brain:<tag>` 与 `persona-ar-nginx:<tag>`；服务器执行 `deploy/pull.sh <v*或sha-*> <副本数>`，不再依赖服务器 Go 构建环境。
 - 回滚：保留文件数据与旧镜像；若切换后发现异常，停新实例、切回文件后端（切换后新写入的数据需按切换方案处理，因此窗口内应避免新写入或设计双写）。
 
 #### 文件数据导入
 
-导入器读取 `billing/{accounts,codes,orders,announcements}.json`、`billing/{ledger,admin_audit}.jsonl`、`memories.json` 与 `user_states.json`。先停写并备份，再在 `server/` 目录做 dry-run；dry-run 不读取 `DATABASE_URL`：
+导入器读取 `billing/{accounts,codes,orders,announcements}.json`、`billing/{ledger,admin_audit}.jsonl`、`memories.json` 与 `user_states.json`。服务器已停止 `persona-brain` 后，用运行镜像内置的导入器做 dry-run；dry-run 不连接或修改数据库：
 
 ```bash
-go run ./cmd/persona-import -data-root ../deploy/data
+cd /home/workuser/persona_ar/deploy
+./import-files.sh
 ```
 
-校验通过后，通过当前 shell 环境注入 `DATABASE_URL`（不要写入命令历史、仓库或日志），再对**尚无业务数据**的空库执行导入；命令会自动应用版本化迁移：
+`import-files.sh` 会检查 `persona-brain` 已停止、读取已写入 `.env` 的 `DATABASE_URL`（不输出凭据），并对**尚无业务数据**的空库执行导入；`--apply` 会自动启动专用 Postgres、应用版本化迁移并单事务写入：
 
 ```bash
-go run ./cmd/persona-import -data-root ../deploy/data -apply
+./import-files.sh --apply
 ```
 
 - 导入器在一个事务内写入全部表，提交前回查各表数量、账号余额合计与流水累计；失败整体回滚。
@@ -196,7 +200,7 @@ go run ./cmd/persona-import -data-root ../deploy/data -apply
 
 启动时会自动执行版本化迁移；失败则拒绝启动，不回落文件后端。可通过 `GET /healthz` 的 `storage_backend` 核对实际后端。切库后新写入只进入 Postgres，回滚时必须按维护窗口方案处理切换后的新数据，不能直接把文件副本当作最新数据。
 
-启用 Postgres 后，`deploy/backup.sh` 只覆盖旧文件/TTS 缓存，不再覆盖账号、账务与对话事实；上线前必须为该数据库配置独立备份与恢复演练（推荐 PITR）。
+启用 Postgres 后，`deploy/backup.sh` 只覆盖旧文件/TTS 缓存，不再覆盖账号、账务与对话事实；专用栈使用 `deploy/backup-postgres.sh` 生成带 SHA256 的 custom-format dump，切换后立即做一次基线备份并配置 cron。更高要求的部署应再配置 PITR 并完成恢复演练。
 
 限流与 LLM 配额默认继续使用内存；配置 `SHARED_STATE_BACKEND=redis`、`REDIS_URL` 和独立 `REDIS_KEY_PREFIX` 后切换为共享实现，`/healthz` 的 `shared_state_backend` 会显示实际值。Redis 只保存可丢失/可重建状态，不参与资金或账号事实。
 
@@ -214,7 +218,7 @@ go run ./cmd/persona-import -data-root ../deploy/data -apply
 
 ## 6. 待决策
 
-- Postgres/Redis 部署位置：本机已有其他项目使用的 Postgres/Redis 容器，但跨项目复用涉及资源隔离、凭据与备份策略，需单独评审；倾向独立数据库/实例或托管服务。
+- 当前专用栈方案已提供本站独立的 Postgres/Redis；是否改用托管实例、跨项目共享，仍需单独评审资源隔离、凭据与备份策略。
 - 数据迁移可接受的停机/维护窗口与备份保留策略；
 - 是否需要先做只读副本/主备高可用（与水平扩展不同的问题）；
 - 预算与运维归属。
@@ -223,5 +227,6 @@ go run ./cmd/persona-import -data-root ../deploy/data -apply
 
 - 持久化文件：`ls deploy/data deploy/data/billing`；计费路径定义见 `server/internal/billing/billing.go`、`pay.go`、`announcements.go`、`audit.go`。
 - 内存状态：`server/internal/api/ratelimit.go`、`chat_ratelimit.go`、`server/internal/llm/quota.go`、`server/internal/space/hub.go`、`server/internal/metrics/metrics.go`。
-- 扩缩编排：检查 `deploy/docker-compose.yml` 的 `deploy.replicas`、`deploy/scale.sh` 的前置校验与 `deploy/nginx/default.conf.template` 的 `resolver` / 变量 `proxy_pass`。
-- 指标由 `GET /metrics` 提供；备份由 `deploy/backup.sh` 提供。
+- 共享栈编排：检查 `deploy/docker-compose.shared.yml` 的 internal 网络、Postgres 18 数据卷 `/var/lib/postgresql`、健康检查与 `deploy/compose-env.sh` 的 `COMPOSE_SHARED_DATA` 开关。
+- 扩缩/迁移：检查 `deploy/docker-compose.yml` 的 `deploy.replicas`、`deploy/scale.sh` 的前置校验、`deploy/import-files.sh` 的停写门禁与 `deploy/nginx/default.conf.template` 的 `resolver` / 变量 `proxy_pass`。
+- 指标由 `GET /metrics` 提供；文件缓存与数据库备份分别由 `deploy/backup.sh`、`deploy/backup-postgres.sh` 提供。
