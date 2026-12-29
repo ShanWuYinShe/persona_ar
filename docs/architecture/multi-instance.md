@@ -1,12 +1,12 @@
 # 多实例共享存储与部署评估
 
-> 状态：设计评估 / 迁移路线；Phase 1 的 Postgres 运行时已具备，Phase 2 已接入共享限流与 LLM 日配额；Space 房间/广播仍为进程内，部署仍保持单活。
+> 状态：设计评估 / 迁移路线；Phase 1 的 Postgres 运行时与 Phase 2 的 Redis 共享限流、LLM 配额、Space 房间/广播均已具备。默认部署仍保持单活，扩副本需按验收清单单独执行。
 > 相关：[跨项目支付中心设计评估](payment-center.md)。
 
 ## 结论
 
-- 仓库默认仍是文件后端 + 进程内限流/配额。显式设置 `STORAGE_BACKEND=postgres` 与 `SHARED_STATE_BACKEND=redis` 后，业务事实进入同一个 Postgres，限流与 LLM 两级日配额由 Redis Lua 原子共享；Space 房间和在线广播仍在进程内存里，因此当前仍只能运行单实例。
-- 在共享存储改造完成前，**不要**把 `persona-brain` 扩成多副本或给 nginx 配多个上游：atomic rename 只能防单个文件写坏，防不了跨进程的读-改-写丢失与重复扣费。
+- 仓库默认仍是文件后端 + 进程内限流/配额/Space。显式设置 `STORAGE_BACKEND=postgres` 与 `SHARED_STATE_BACKEND=redis` 后，业务事实进入同一个 Postgres，限流、LLM 两级日配额与 Space 房间状态由 Redis 共享，跨实例消息通过 Pub/Sub 投递。
+- 默认配置下**不要**把 `persona-brain` 扩成多副本或给 nginx 配多个上游；只有先切换到 Postgres + Redis 并完成双实例验收后才可扩副本。
 - 如果确实需要水平扩展，推荐目标：**Postgres（权威、可事务的业务数据）+ Redis（限流/配额/Space 协同）+ 可选共享 TTS 缓存**；按第 5 节分期迁移。
 
 ## 1. 当前状态（按代码与线上部署核对）
@@ -35,11 +35,11 @@
 
 这些文件的并发安全都依赖**进程内** `sync.Mutex/RWMutex`。跨进程时：没有文件锁、没有事务、没有 CAS；两个实例各自 READ-MODIFY-WRITE 后 `rename`，后写覆盖先写。
 
-### 1.3 进程内状态（memory/file 默认，Space 仍为进程内）
+### 1.3 进程内状态（memory/file 默认，redis 模式共享运行态）
 
 - **限流桶**：`SHARED_STATE_BACKEND=memory` 时，IP、聊天、认证与支付下单令牌桶在进程内 map；切到 `redis` 后使用共享 Lua 令牌桶。
 - **LLM 日配额**：memory 模式下每账号 + 全局每日调用计数在内存里、按 UTC 日重置；切到 `redis` 后两级检查与计数原子共享，Redis 故障时拒绝外部调用并回退启发式。
-- **Space 房间**：`space.Hub` 的 `rooms`/`codes`/`participants`/`sessions`、战斗状态与 WebSocket 连接都在进程内，只向本实例持有的连接广播；单替身 409 校验也只看本实例。
+- **Space 房间**：memory 模式的 `space.Hub` 在进程内保存房间；Redis 模式的 `space.RedisHub` 把房间/成员/校准/战斗/单替身索引放入 Redis，存在同房锁与 45s presence 心跳。每实例只保留本地 WebSocket 队列，通过 Pub/Sub 接收快照、位姿、互动、对战与踢线事件。
 - **指标与运行信息**：`metrics` 注册表、`uptime_seconds`、`serviceStartedAt` 为进程本地；`/metrics` 需按实例分别抓取汇总。
 - **配置**：LLM 供应商配置在 `llm.Manager` 内存；运行配置来自环境变量/启动加载。
 
@@ -155,12 +155,12 @@ Postgres       Redis        共享缓存（可选）
 
 - 已实现 `SHARED_STATE_BACKEND=redis`：全局 IP 令牌桶、聊天/认证/支付下单令牌桶与 LLM 用户/全局 UTC 日配额均使用 Redis Lua 原子执行；`memory` 保持默认本地实现。
 - Redis 模式要求 `STORAGE_BACKEND=postgres`，可由 `REDIS_KEY_PREFIX` 隔离多套部署。令牌桶在 Redis 故障时回退进程内限流以保可用性；LLM 配额故障时拒绝外部调用并回退启发式，避免成本失控。
-- 剩余：Space 房间、成员校准/战斗状态、心跳 TTL 与跨实例 Pub/Sub 尚未迁移；完成前仍不得增加 `persona-brain` 副本。
-- 最终验收：两个实例共享限流与配额；房间内 A/B 分别连不同实例可互见、位姿广播与互动正常。
+- `space.RedisHub` 共享房间/成员/校准/战斗状态、空间码与稳定用户单替身索引；房间 JSON 以全局+房间 Redis 锁串行更新，45s presence 心跳处理实例崩溃，Pub/Sub 驱动跨实例个性化快照、位姿、互动、对战和踢线。
+- 最终验收：两个实例共享限流与配额；房间内 A/B 分别连不同实例可互见、位姿广播、互动、对战与单替身 409 均正常；实例崩溃后 presence 到期可自动清理。
 
 ### Phase 3：切换（维护窗口）
 
-- 停写/短暂维护窗口 → 备份 `deploy/data` → 导入脚本迁移 JSON/JSONL → 校验（账号数、余额合计、流水条数、订单状态）→ 设置 `STORAGE_BACKEND=postgres` / `DATABASE_URL` / 相同的 `AUTH_SECRET`，需要时同时配置 `SHARED_STATE_BACKEND=redis` / `REDIS_URL` / `REDIS_KEY_PREFIX` → 先以单实例启动并冒烟对账；Space 跨实例共享完成前不要增加副本或 nginx 多上游。
+- 停写/短暂维护窗口 → 备份 `deploy/data` → 导入脚本迁移 JSON/JSONL → 校验（账号数、余额合计、流水条数、订单状态）→ 设置 `STORAGE_BACKEND=postgres` / `DATABASE_URL` / 相同的 `AUTH_SECRET`，同时配置 `SHARED_STATE_BACKEND=redis` / `REDIS_URL` / `REDIS_KEY_PREFIX` → 先以单实例启动并冒烟对账，再按双实例验收清单扩副本。
 - 回滚：保留文件数据与旧镜像；若切换后发现异常，停新实例、切回文件后端（切换后新写入的数据需按切换方案处理，因此窗口内应避免新写入或设计双写）。
 
 #### 文件数据导入

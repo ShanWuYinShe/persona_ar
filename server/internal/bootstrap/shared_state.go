@@ -10,12 +10,15 @@ import (
 	"github.com/ShanWuYinShe/persona_ar/server/internal/config"
 	"github.com/ShanWuYinShe/persona_ar/server/internal/llm"
 	"github.com/ShanWuYinShe/persona_ar/server/internal/redisstate"
+	"github.com/ShanWuYinShe/persona_ar/server/internal/space"
 )
 
 // SharedStateRuntime 持有可选 Redis 共享运行态，并在关闭时恢复进程内默认实现。
 type SharedStateRuntime struct {
 	backend string
 	redis   *redisstate.Store
+	space   *space.RedisHub
+	oldHub  space.Service
 }
 
 func (r *SharedStateRuntime) Backend() string {
@@ -29,6 +32,11 @@ func (r *SharedStateRuntime) Close() {
 	api.SetRateLimitBackend(nil)
 	if llm.DefaultManager != nil {
 		llm.DefaultManager.SetQuotaBackend(nil)
+	}
+	if r != nil && r.space != nil {
+		r.space.Close()
+		space.DefaultHub = r.oldHub
+		r.space = nil
 	}
 	if r == nil || r.redis == nil {
 		return
@@ -65,11 +73,18 @@ func ConfigureSharedState(ctx context.Context) (*SharedStateRuntime, error) {
 			}
 			return nil, fmt.Errorf("初始化 Redis 共享状态失败: %w", err)
 		}
+		redisSpace, err := space.NewRedisHub(ctx, store, space.DefaultConfig())
+		if err != nil {
+			_ = store.Close()
+			return nil, fmt.Errorf("初始化 Redis Space Hub 失败: %w", err)
+		}
+		oldHub := space.DefaultHub
 		api.SetRateLimitBackend(store)
 		if llm.DefaultManager != nil {
 			llm.DefaultManager.SetQuotaBackend(store)
 		}
-		return &SharedStateRuntime{backend: "redis", redis: store}, nil
+		space.DefaultHub = redisSpace
+		return &SharedStateRuntime{backend: "redis", redis: store, space: redisSpace, oldHub: oldHub}, nil
 	default:
 		return nil, fmt.Errorf("不支持的 SHARED_STATE_BACKEND=%q（仅支持 memory 或 redis）", backend)
 	}

@@ -74,6 +74,8 @@ func respondSpaceError(c *gin.Context, err error) {
 		c.JSON(http.StatusBadRequest, gin.H{"detail": err.Error()})
 	case errors.Is(err, space.ErrUserAlreadyDeployed):
 		c.JSON(http.StatusConflict, gin.H{"detail": err.Error()})
+	case errors.Is(err, space.ErrSpaceUnavailable):
+		c.JSON(http.StatusServiceUnavailable, gin.H{"detail": err.Error()})
 	default:
 		c.JSON(http.StatusInternalServerError, gin.H{"detail": err.Error()})
 	}
