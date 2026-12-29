@@ -123,6 +123,9 @@ jobs:
             PERSONA_AR_NGINX_IMAGE=ghcr.io/shanwuyinshe/persona-ar-nginx \
             docker compose -f deploy/docker-compose.yml config --format json | \
             python3 -c 'import json,sys; c=json.load(sys.stdin)["services"]; b=c["persona-brain"]; n=c["nginx"]; assert b["image"] == "ghcr.io/shanwuyinshe/persona-ar-brain:v2.4.0"; assert n["image"] == "ghcr.io/shanwuyinshe/persona-ar-nginx:v2.4.0"; assert b["deploy"]["replicas"] == 2; assert "container_name" not in b; assert "container_name" not in n'
+          AR_DOMAIN=example.invalid AR_IPV6=2001:db8::2 BRAIN_REPLICAS=2 IMAGE_TAG=v2.4.0 \
+            docker compose -f deploy/docker-compose.yml config --format json | \
+            python3 -c 'import json,sys; c=json.load(sys.stdin)["services"]; assert c["persona-brain"]["image"] == "ghcr.io/shanwuyinshe/persona-ar-brain:v2.4.0"; assert c["nginx"]["image"] == "ghcr.io/shanwuyinshe/persona-ar-nginx:v2.4.0"'
           echo "OK: deploy compose 支持 GHCR 镜像、2 副本且未固定 container_name"
 
       - name: Build server Docker image

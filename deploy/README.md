@@ -163,7 +163,7 @@ ssh workwork-server 'cd /home/workuser/persona_ar/deploy && docker compose ps &&
 源码 build 与 GHCR 拉取两种方式并存。GHCR 模式直接回滚到上一版本 tag；源码 build 模式按以下顺序留底镜像：
 
 1. GHCR 模式：执行 `./pull.sh <上一个版本tag> <目标副本数>`；不可变 `sha-*` tag 也可用于精确回滚。
-2. 源码 build 模式：升级前把当前两个镜像留底并标为 `:rollback`；仓库名取 `.env` 的 `PERSONA_BRAIN_IMAGE` / `PERSONA_AR_NGINX_IMAGE`，未设置时默认为 `persona-brain` / `persona-ar-nginx`。
+2. 源码 build 模式：升级前把当前两个镜像留底并标为 `:rollback`；仓库名取 `.env` 的 `PERSONA_BRAIN_IMAGE` / `PERSONA_AR_NGINX_IMAGE`，未设置时 Compose 默认使用 `ghcr.io/shanwuyinshe/persona-ar-brain` / `ghcr.io/shanwuyinshe/persona-ar-nginx`。
 3. 源码 build 回滚：`git -C /home/workuser/persona_ar checkout <上一个已验证提交>`（或重新同步旧版本 `deploy/` 与 `server/`），然后 `docker compose build && docker compose up -d`；保留旧镜像时先用旧 tag 重新标记 `:rollback` 镜像，把 `.env` 的 `IMAGE_TAG` 改回旧 tag 后 `docker compose up -d --no-build`。
 4. 数据回滚：文件模式升级前 `tar -C deploy -czf persona-data-backup.tgz data`，回滚时先 `docker compose stop persona-brain` 再解包。Postgres 模式必须使用对应数据库备份/PITR 恢复，`deploy/data` 不再包含账号、订单与对话事实。
 5. 回滚后重新跑上面的三条验证命令。
@@ -178,7 +178,7 @@ ssh workwork-server 'cd /home/workuser/persona_ar/deploy && docker compose ps &&
 - release tag 生成同名版本标签和对应 `sha-*` 不可变标签。
 - OCI source/revision label 将包关联到仓库；如果首次发布后包仍为私有，需在 GHCR Package settings 改为 public，或让服务器执行只读 `docker login ghcr.io`。
 
-服务器拉取部署使用 `deploy/.env` 中的 `PERSONA_BRAIN_IMAGE` / `PERSONA_AR_NGINX_IMAGE` 与目标 `IMAGE_TAG`：
+生产 Compose 默认解析到下面两个 GHCR 仓库；旧服务器 `.env` 即使没有 `PERSONA_BRAIN_IMAGE` / `PERSONA_AR_NGINX_IMAGE` 也会正确拉取 GHCR。需要自定义镜像仓库时可在 `.env` 覆盖：
 
 ```bash
 cd /home/workuser/persona_ar/deploy
