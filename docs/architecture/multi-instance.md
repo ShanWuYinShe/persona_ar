@@ -1,6 +1,6 @@
 # 多实例共享存储与部署评估
 
-> 状态：设计评估 / 迁移路线；Phase 1 的 Postgres 运行时与 Phase 2 的 Redis 共享限流、LLM 配额、Space 房间/广播均已具备。默认部署仍保持单活，扩副本需按验收清单单独执行。
+> 状态：设计评估 / 迁移路线；Phase 1 Postgres、Phase 2 Redis 与可扩缩 Compose/nginx 编排均已具备。默认仍为单副本，扩副本需按验收清单单独执行。
 > 相关：[跨项目支付中心设计评估](payment-center.md)。
 
 ## 结论
@@ -13,9 +13,9 @@
 
 ### 1.1 部署拓扑
 
-- `deploy/docker-compose.yml`：单个 `persona-brain` 容器 + 单个 `nginx`（edge/ipvlan 网络），数据通过 `./data:/app/data`、`./secrets:/run/secrets:ro` 绑定挂载。
-- `persona-brain` 固定 `container_name: persona_ar_brain`，限制 1 CPU / 512M；compose 里的 `deploy:` 只声明资源上限，没有副本数。
-- nginx 用变量形式的单上游 `persona-brain:8000`（`deploy/nginx/default.conf.template`）；扩副本需要同时改 nginx 负载均衡与 compose 服务名/副本模型。
+- `deploy/docker-compose.yml`：默认 `BRAIN_REPLICAS=1` 个 `persona-brain` + 单个 `nginx`（edge/ipvlan 网络）；不固定 `container_name`，Compose 可按副本参数创建同名服务实例。数据通过 `./data:/app/data`、`./secrets:/run/secrets:ro` 绑定挂载。
+- nginx 用变量形式解析 `persona-brain:8000`；官方代理模块在多 A 记录间 round-robin，resolver 5s 缓存并在扩缩后 reload。
+- `deploy/scale.sh` 在 2+ 副本前校验 Postgres/Redis 环境，扩容后逐个等待 healthy、reload nginx 并核对 DNS 地址数；回缩到 1 副本不需要共享后端。
 - `/metrics`、`/healthz` 都是单进程视图；`deploy/backup.sh` 打包整个 `deploy/data`（需自行加 cron）。
 
 ### 1.2 持久化数据（均位于 `deploy/data`，由单进程互斥锁保护）
@@ -138,9 +138,9 @@ Postgres       Redis        共享缓存（可选）
 
 ## 5. 分期迁移与验收
 
-### Phase 0：保持单副本（当前）
+### Phase 0：默认单副本（扩缩编排已具备）
 
-- 部署说明明确单副本限制；不要给 compose/nginx 加副本。继续用 `/metrics` + `backup.sh` 观察是否真的需要扩展。
+- 默认 `BRAIN_REPLICAS=1`；`deploy/scale.sh 1` 可随时回到单副本。文件/内存默认配置仍禁止扩副本，`deploy/scale.sh 2+` 会先校验 Postgres + Redis。
 - 何时启动迁移：单实例 CPU/内存持续接近上限（当前限制 1 CPU/512M）、需要滚动发布零停机、或需要多节点容灾/多地域接入。
 
 ### Phase 1：仓储层 + Postgres 双实现
@@ -161,6 +161,7 @@ Postgres       Redis        共享缓存（可选）
 ### Phase 3：切换（维护窗口）
 
 - 停写/短暂维护窗口 → 备份 `deploy/data` → 导入脚本迁移 JSON/JSONL → 校验（账号数、余额合计、流水条数、订单状态）→ 设置 `STORAGE_BACKEND=postgres` / `DATABASE_URL` / 相同的 `AUTH_SECRET`，同时配置 `SHARED_STATE_BACKEND=redis` / `REDIS_URL` / `REDIS_KEY_PREFIX` → 先以单实例启动并冒烟对账，再按双实例验收清单扩副本。
+- 扩缩命令：`deploy/scale.sh 2` / `deploy/scale.sh 1`；脚本会等待全部副本健康，reload nginx 并验证 `persona-brain` DNS 地址数。nginx 多上游由 Compose 服务 DNS + `resolver` 动态解析，不再使用固定上游 IP。
 - 回滚：保留文件数据与旧镜像；若切换后发现异常，停新实例、切回文件后端（切换后新写入的数据需按切换方案处理，因此窗口内应避免新写入或设计双写）。
 
 #### 文件数据导入
@@ -220,5 +221,5 @@ go run ./cmd/persona-import -data-root ../deploy/data -apply
 
 - 持久化文件：`ls deploy/data deploy/data/billing`；计费路径定义见 `server/internal/billing/billing.go`、`pay.go`、`announcements.go`、`audit.go`。
 - 内存状态：`server/internal/api/ratelimit.go`、`chat_ratelimit.go`、`server/internal/llm/quota.go`、`server/internal/space/hub.go`、`server/internal/metrics/metrics.go`。
-- 单实例拓扑：`grep -n 'container_name\|proxy_pass\|upstream' deploy/docker-compose.yml deploy/nginx/default.conf.template`。
+- 扩缩编排：检查 `deploy/docker-compose.yml` 的 `deploy.replicas`、`deploy/scale.sh` 的前置校验与 `deploy/nginx/default.conf.template` 的 `resolver` / 变量 `proxy_pass`。
 - 指标由 `GET /metrics` 提供；备份由 `deploy/backup.sh` 提供。

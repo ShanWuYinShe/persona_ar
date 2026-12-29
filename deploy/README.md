@@ -10,12 +10,13 @@ Cloudflare（AAAA ar.chaoset.com，proxied=true）
   └─ Authenticated Origin Pulls mTLS（zone: tls_client_auth=on）
        └─ <SERVER_IPV6>  [宿主 ipvlan_docker，external]
             └─ nginx :443（仅 IPv6，挂 cert/ 与 cloudflare-origin-pull.pem）
-                 └─ persona-brain:8000（bridge 网络 edge，不 publish 端口）
+                 └─ persona-brain × N:8000（bridge 网络 edge，不 publish 端口）
                       └─ ./data:/app/data（TTS 缓存与长期记忆）
 ```
 
 - 边缘只监听 `[::]:443`；容器内另开 `127.0.0.1:8080/nginx-health` 供 compose healthcheck。
 - 后端 8000 仅在容器网络可达，宿主与其他站点不可直接访问。
+- `persona-brain` 不再固定 `container_name`；单服务可用 `BRAIN_REPLICAS` / `deploy/scale.sh` 扩缩，nginx 通过 Docker DNS 返回的全部 A 记录轮询后端。
 - 现有其他站点（workwork/chaoset/media/music/game）的网络、容器与配置不在本目录职责内，部署时不得改动。
 
 ## 服务器前置（已具备，勿重复创建）
@@ -65,6 +66,31 @@ ssh workwork-server 'cd /home/workuser/persona_ar/deploy && docker compose ps'
 ```
 
 新代码更新后必须带 `--build`（或先 `docker compose build`）；仅 `up -d` 不会重建镜像。
+
+### 4.1 扩到多副本（Postgres + Redis 就绪后）
+
+默认 `BRAIN_REPLICAS=1`。扩副本前必须已经完成文件数据导入、配置 `STORAGE_BACKEND=postgres`、`DATABASE_URL`、`AUTH_SECRET`、`SHARED_STATE_BACKEND=redis`、`REDIS_URL` 与 `REDIS_KEY_PREFIX`，并为 Postgres 配置独立备份/PITR。
+
+先把目标副本数写入 `deploy/.env` 的 `BRAIN_REPLICAS`，再通过脚本扩缩：
+
+```bash
+cd /home/workuser/persona_ar/deploy
+./scale.sh 2
+```
+
+`scale.sh` 会：
+
+1. 以覆盖 entrypoint 的临时容器检查实际 Compose 环境，缺少 Postgres/Redis 配置时拒绝扩容，且不输出任何凭据。
+2. 应用副本数并等待每个 `persona-brain` 容器变为 `healthy`。
+3. reload nginx 清空旧 DNS 缓存，再通过容器内 `getent` 确认 `persona-brain` 至少解析出目标数量地址。
+
+nginx 对变量 `proxy_pass` 的域名解析结果按 round-robin 使用；WebSocket 建连后固定在单个后端，若该实例故障客户端应重连，新连接会按当前 DNS 结果选择健康实例。回缩到单副本：
+
+```bash
+./scale.sh 1
+```
+
+不要给 `persona-brain` 重新设置固定 `container_name`，否则 Compose 无法创建第二个同名服务副本。
 
 ### 5. DNS（Cloudflare，必须在服务器上调用：token 有 IP 白名单）
 
@@ -122,7 +148,7 @@ ssh workwork-server 'cd /home/workuser/persona_ar/deploy && docker compose ps &&
 1. 升级前给旧镜像留底：`docker tag persona-brain:<旧tag> persona-brain:rollback && docker tag persona-ar-nginx:<旧tag> persona-ar-nginx:rollback`。
 2. 代码回滚：`git -C /home/workuser/persona_ar checkout <上一个已验证提交>`（或重新同步旧版本 `deploy/` 与 `server/`），然后 `docker compose build && docker compose up -d`。
 3. 保留旧镜像时应显式 `docker tag persona-brain:rollback persona-brain:<旧tag>`，把 `.env` 的 `IMAGE_TAG` 改回旧 tag 后 `docker compose up -d --no-build`。
-4. 数据回滚：升级前 `tar -C deploy -czf persona-data-backup.tgz data`；回滚时先 `docker compose stop persona-brain` 再解包。
+4. 数据回滚：文件模式升级前 `tar -C deploy -czf persona-data-backup.tgz data`，回滚时先 `docker compose stop persona-brain` 再解包。Postgres 模式必须使用对应数据库备份/PITR 恢复，`deploy/data` 不再包含账号、订单与对话事实。
 5. 回滚后重新跑上面的三条验证命令。
 
 ## 长期目标：服务器只 pull 不 build

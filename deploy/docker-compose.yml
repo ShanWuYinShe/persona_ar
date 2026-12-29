@@ -1,6 +1,6 @@
 # PersonaAR 生产站点编排：ar.chaoset.com 独立站（约定见 web-service-conventions）。
 # 链路：Cloudflare（proxied AAAA + Authenticated Origin Pulls mTLS）
-#       → 宿主 ipvlan_docker IPv6 → nginx:443 → persona-brain:8000（bridge 内网）。
+#       → 宿主 ipvlan_docker IPv6 → nginx:443 → persona-brain:8000（bridge 内网，可多副本）。
 #
 # 当前阶段：服务器上从源码构建（deploy/ 与 server/ 一并同步）；
 # 长期目标为服务器只 pull 版本化镜像，切换方式见 README.md。
@@ -9,6 +9,7 @@ name: persona_ar
 
 services:
   # 情感大脑后端：仅容器网络可达，不 publish 端口；数据目录持久化到 ./data。
+  # 不设置 container_name，Compose 才能扩展同名服务的多个副本；nginx 会轮询 DNS 返回的全部地址。
   persona-brain:
     image: persona-brain:${IMAGE_TAG:-local}
     build:
@@ -16,9 +17,9 @@ services:
       dockerfile: Dockerfile
       args:
         APP_VERSION: ${APP_VERSION:-2.3.0-dev}
-    container_name: persona_ar_brain
     restart: unless-stopped
     init: true
+    stop_grace_period: 20s
     # 与宿主机 ./data 的属主一致：容器固定非 root 运行，避免 cap_drop: ALL
     # 丢掉 DAC_OVERRIDE 后 root 也写不了属主为部署用户的绑定挂载目录。
     user: "1001:1001"
@@ -27,6 +28,7 @@ services:
     cap_drop:
       - ALL
     deploy:
+      replicas: ${BRAIN_REPLICAS:-1}
       resources:
         limits:
           memory: 512M
