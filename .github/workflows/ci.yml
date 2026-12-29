@@ -113,12 +113,17 @@ jobs:
       - name: Validate multi-replica deploy compose
         run: |
           bash -n deploy/scale.sh
-          AR_DOMAIN=example.invalid AR_IPV6=2001:db8::2 BRAIN_REPLICAS=2 \
+          bash -n deploy/pull.sh
+          AR_DOMAIN=example.invalid AR_IPV6=2001:db8::2 BRAIN_REPLICAS=2 IMAGE_TAG=v2.4.0 \
+            PERSONA_BRAIN_IMAGE=ghcr.io/shanwuyinshe/persona-ar-brain \
+            PERSONA_AR_NGINX_IMAGE=ghcr.io/shanwuyinshe/persona-ar-nginx \
             docker compose -f deploy/docker-compose.yml config -q
-          AR_DOMAIN=example.invalid AR_IPV6=2001:db8::2 BRAIN_REPLICAS=2 \
+          AR_DOMAIN=example.invalid AR_IPV6=2001:db8::2 BRAIN_REPLICAS=2 IMAGE_TAG=v2.4.0 \
+            PERSONA_BRAIN_IMAGE=ghcr.io/shanwuyinshe/persona-ar-brain \
+            PERSONA_AR_NGINX_IMAGE=ghcr.io/shanwuyinshe/persona-ar-nginx \
             docker compose -f deploy/docker-compose.yml config --format json | \
-            python3 -c 'import json,sys; s=json.load(sys.stdin)["services"]["persona-brain"]; assert s["deploy"]["replicas"] == 2; assert "container_name" not in s'
-          echo "OK: deploy compose 支持 2 副本且未固定 container_name"
+            python3 -c 'import json,sys; c=json.load(sys.stdin)["services"]; b=c["persona-brain"]; n=c["nginx"]; assert b["image"] == "ghcr.io/shanwuyinshe/persona-ar-brain:v2.4.0"; assert n["image"] == "ghcr.io/shanwuyinshe/persona-ar-nginx:v2.4.0"; assert b["deploy"]["replicas"] == 2; assert "container_name" not in b; assert "container_name" not in n'
+          echo "OK: deploy compose 支持 GHCR 镜像、2 副本且未固定 container_name"
 
       - name: Build server Docker image
         run: |

@@ -28,9 +28,15 @@ Cloudflare（AAAA ar.chaoset.com，proxied=true）
 
 ## 部署步骤
 
-### 1. 同步代码到服务器
+### 1. 同步部署文件到服务器
 
-在仓库工作树根目录执行（`deploy/` 与 `server/` 同时同步，服务器需要源码构建）：
+GHCR 拉取部署只需同步 `deploy/`，服务器无需 Go 构建环境：
+
+```bash
+COPYFILE_DISABLE=1 tar -C <仓库根> -cf - deploy | ssh workwork-server 'tar -C /home/workuser/persona_ar -xf -'
+```
+
+仅在使用源码构建回退时才需要同时同步 `server/`：
 
 ```bash
 COPYFILE_DISABLE=1 tar -C <仓库根> -cf - deploy server | ssh workwork-server 'tar -C /home/workuser/persona_ar -xf -'
@@ -54,11 +60,22 @@ ssh workwork-server 'chmod 600 /home/workuser/persona_ar/deploy/cert/cert.key'
 ssh workwork-server 'cd /home/workuser/persona_ar/deploy && cp .env.example .env'
 ```
 
-至少确认 `AR_DOMAIN=ar.chaoset.com`、`AR_IPV6=<SERVER_IPV6>`、`IMAGE_TAG`/`APP_VERSION`。真实 LLM/TTS key 只写服务器上的 `.env`，禁止入库。
+至少确认 `AR_DOMAIN=ar.chaoset.com`、`AR_IPV6=<SERVER_IPV6>`、`PERSONA_BRAIN_IMAGE`、`PERSONA_AR_NGINX_IMAGE`、`IMAGE_TAG`/`APP_VERSION`。真实 LLM/TTS key 只写服务器上的 `.env`，禁止入库。
 
 `STORAGE_BACKEND` 默认 `file`，保持单实例文件存储。切到 `postgres` 前必须先停写、备份并完成文件数据导入，再在 `deploy/.env` 配置 `DATABASE_URL` 与和旧部署相同的 `AUTH_SECRET`；Postgres 模式的业务数据需单独配置数据库备份/PITR，`backup.sh` 只覆盖文件与 TTS 缓存。配置 `SHARED_STATE_BACKEND=redis`、`REDIS_URL` 和独立 `REDIS_KEY_PREFIX` 后，限流、LLM 日配额与 Space 房间/广播均可跨实例共享；扩副本仍需按验收清单验证，并同步 nginx 多上游。切换步骤见 [多实例共享存储与部署评估](../docs/architecture/multi-instance.md)。
 
-### 4. 构建并启动
+### 4. 拉取镜像并启动（推荐）
+
+生产服务器从 GHCR 拉取 CI 已发布镜像，不执行源码构建：
+
+```bash
+ssh workwork-server 'cd /home/workuser/persona_ar/deploy && ./pull.sh <已发布的v*或sha-*tag> 1'
+ssh workwork-server 'cd /home/workuser/persona_ar/deploy && docker compose ps'
+```
+
+`pull.sh` 会拉取两个镜像、应用目标副本数、等待健康检查，并把 `IMAGE_TAG` / `BRAIN_REPLICAS` 写回 `deploy/.env`，后续直接执行 Compose 命令仍使用同一版本。首次发布若 GHCR 包仍为私有，需先在服务器执行只读 `docker login ghcr.io`。
+
+离线回退时可继续从源码构建：
 
 ```bash
 ssh workwork-server 'cd /home/workuser/persona_ar/deploy && docker compose build && docker compose up -d'
@@ -143,21 +160,32 @@ ssh workwork-server 'cd /home/workuser/persona_ar/deploy && docker compose ps &&
 
 ## 回滚
 
-当前是「服务器从源码 build」阶段，镜像 tag 仅本地有效。回滚按以下顺序：
+源码 build 与 GHCR 拉取两种方式并存。GHCR 模式直接回滚到上一版本 tag；源码 build 模式按以下顺序留底镜像：
 
-1. 升级前给旧镜像留底：`docker tag persona-brain:<旧tag> persona-brain:rollback && docker tag persona-ar-nginx:<旧tag> persona-ar-nginx:rollback`。
-2. 代码回滚：`git -C /home/workuser/persona_ar checkout <上一个已验证提交>`（或重新同步旧版本 `deploy/` 与 `server/`），然后 `docker compose build && docker compose up -d`。
-3. 保留旧镜像时应显式 `docker tag persona-brain:rollback persona-brain:<旧tag>`，把 `.env` 的 `IMAGE_TAG` 改回旧 tag 后 `docker compose up -d --no-build`。
+1. GHCR 模式：执行 `./pull.sh <上一个版本tag> <目标副本数>`；不可变 `sha-*` tag 也可用于精确回滚。
+2. 源码 build 模式：升级前把当前两个镜像留底并标为 `:rollback`；仓库名取 `.env` 的 `PERSONA_BRAIN_IMAGE` / `PERSONA_AR_NGINX_IMAGE`，未设置时默认为 `persona-brain` / `persona-ar-nginx`。
+3. 源码 build 回滚：`git -C /home/workuser/persona_ar checkout <上一个已验证提交>`（或重新同步旧版本 `deploy/` 与 `server/`），然后 `docker compose build && docker compose up -d`；保留旧镜像时先用旧 tag 重新标记 `:rollback` 镜像，把 `.env` 的 `IMAGE_TAG` 改回旧 tag 后 `docker compose up -d --no-build`。
 4. 数据回滚：文件模式升级前 `tar -C deploy -czf persona-data-backup.tgz data`，回滚时先 `docker compose stop persona-brain` 再解包。Postgres 模式必须使用对应数据库备份/PITR 恢复，`deploy/data` 不再包含账号、订单与对话事实。
 5. 回滚后重新跑上面的三条验证命令。
 
-## 长期目标：服务器只 pull 不 build
+## GHCR 镜像发布与 pull 部署
 
-当前为了尽快上线，由服务器拉源码并 `docker compose build`。这要求服务器具备构建网络（拉取 `golang:alpine` 与 Go modules），也让镜像缺少不可变版本。后续切换到：
+`.github/workflows/container-images.yml` 在 PR 上只构建、不推送；`main` 与 `v*` tag 推送时构建并推送到 GHCR：
 
-- CI（GitHub Actions）构建并推送镜像到 GHCR：`ghcr.io/<org>/persona-ar-brain:<版本>`、`ghcr.io/<org>/persona-ar-nginx:<版本>`；镜像内通过 build arg 注入 `APP_VERSION`。
-- 服务器 compose 删除 `build:`，`image:` 指向 GHCR 并固定版本/digest，部署改为 `docker compose pull && docker compose up -d`；服务器不再同步 `server/` 源码。
-- 回滚即把版本号/digest 改回上一个已发布值，无需重新构建。
+- `ghcr.io/shanwuyinshe/persona-ar-brain:<tag>`
+- `ghcr.io/shanwuyinshe/persona-ar-nginx:<tag>`
+- `main` 推送生成 `main`（移动标签）和 `sha-<12位提交>`（不可变）。
+- release tag 生成同名版本标签和对应 `sha-*` 不可变标签。
+- OCI source/revision label 将包关联到仓库；如果首次发布后包仍为私有，需在 GHCR Package settings 改为 public，或让服务器执行只读 `docker login ghcr.io`。
+
+服务器拉取部署使用 `deploy/.env` 中的 `PERSONA_BRAIN_IMAGE` / `PERSONA_AR_NGINX_IMAGE` 与目标 `IMAGE_TAG`：
+
+```bash
+cd /home/workuser/persona_ar/deploy
+./pull.sh v2.4.0 2
+```
+
+`pull.sh` 先 `docker compose pull persona-brain nginx`，再复用 `scale.sh` 的参数校验、副本健康等待、nginx reload 与 DNS 校验，成功后同步 `deploy/.env`。生产优先使用 `sha-*` 或已发布 `v*` tag，避免移动的 `main` 标签；服务器可以停止同步 `server/` 源码，只同步 `deploy/` 编排与证书配置。现有 `docker compose build` 路径保留作离线回退。
 
 ## 安全与运维
 

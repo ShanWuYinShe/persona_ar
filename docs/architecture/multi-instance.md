@@ -1,6 +1,6 @@
 # 多实例共享存储与部署评估
 
-> 状态：设计评估 / 迁移路线；Phase 1 Postgres、Phase 2 Redis 与可扩缩 Compose/nginx 编排均已具备。默认仍为单副本，扩副本需按验收清单单独执行。
+> 状态：设计评估 / 迁移路线；Phase 1 Postgres、Phase 2 Redis、可扩缩 Compose/nginx 与 GHCR 镜像发布/拉取编排均已具备。默认仍为单副本，扩副本需按验收清单单独执行。
 > 相关：[跨项目支付中心设计评估](payment-center.md)。
 
 ## 结论
@@ -16,6 +16,7 @@
 - `deploy/docker-compose.yml`：默认 `BRAIN_REPLICAS=1` 个 `persona-brain` + 单个 `nginx`（edge/ipvlan 网络）；不固定 `container_name`，Compose 可按副本参数创建同名服务实例。数据通过 `./data:/app/data`、`./secrets:/run/secrets:ro` 绑定挂载。
 - nginx 用变量形式解析 `persona-brain:8000`；官方代理模块在多 A 记录间 round-robin，resolver 5s 缓存并在扩缩后 reload。
 - `deploy/scale.sh` 在 2+ 副本前校验 Postgres/Redis 环境，扩容后逐个等待 healthy、reload nginx 并核对 DNS 地址数；回缩到 1 副本不需要共享后端。
+- `.github/workflows/container-images.yml` 在 PR 构建、在 `main`/`v*` tag 推送 GHCR；`deploy/pull.sh` 按目标 tag 拉取并复用扩缩脚本完成健康/DNS 校验。
 - `/metrics`、`/healthz` 都是单进程视图；`deploy/backup.sh` 打包整个 `deploy/data`（需自行加 cron）。
 
 ### 1.2 持久化数据（均位于 `deploy/data`，由单进程互斥锁保护）
@@ -162,6 +163,7 @@ Postgres       Redis        共享缓存（可选）
 
 - 停写/短暂维护窗口 → 备份 `deploy/data` → 导入脚本迁移 JSON/JSONL → 校验（账号数、余额合计、流水条数、订单状态）→ 设置 `STORAGE_BACKEND=postgres` / `DATABASE_URL` / 相同的 `AUTH_SECRET`，同时配置 `SHARED_STATE_BACKEND=redis` / `REDIS_URL` / `REDIS_KEY_PREFIX` → 先以单实例启动并冒烟对账，再按双实例验收清单扩副本。
 - 扩缩命令：`deploy/scale.sh 2` / `deploy/scale.sh 1`；脚本会等待全部副本健康，reload nginx 并验证 `persona-brain` DNS 地址数。nginx 多上游由 Compose 服务 DNS + `resolver` 动态解析，不再使用固定上游 IP。
+- 镜像部署：CI 生成 `ghcr.io/shanwuyinshe/persona-ar-brain:<tag>` 与 `persona-ar-nginx:<tag>`；服务器执行 `deploy/pull.sh <v*或sha-*> <副本数>`，不再依赖服务器 Go 构建环境。
 - 回滚：保留文件数据与旧镜像；若切换后发现异常，停新实例、切回文件后端（切换后新写入的数据需按切换方案处理，因此窗口内应避免新写入或设计双写）。
 
 #### 文件数据导入
