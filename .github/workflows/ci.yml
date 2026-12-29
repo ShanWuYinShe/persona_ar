@@ -110,6 +110,16 @@ jobs:
           fi
           echo "OK: docker-compose.yml 解析通过"
 
+      - name: Validate multi-replica deploy compose
+        run: |
+          bash -n deploy/scale.sh
+          AR_DOMAIN=example.invalid AR_IPV6=2001:db8::2 BRAIN_REPLICAS=2 \
+            docker compose -f deploy/docker-compose.yml config -q
+          AR_DOMAIN=example.invalid AR_IPV6=2001:db8::2 BRAIN_REPLICAS=2 \
+            docker compose -f deploy/docker-compose.yml config --format json | \
+            python3 -c 'import json,sys; s=json.load(sys.stdin)["services"]["persona-brain"]; assert s["deploy"]["replicas"] == 2; assert "container_name" not in s'
+          echo "OK: deploy compose 支持 2 副本且未固定 container_name"
+
       - name: Build server Docker image
         run: |
           docker build -t persona-ar-server:test --build-arg APP_VERSION=${GITHUB_SHA::7} --build-arg APP_COMMIT=${GITHUB_SHA} ./server
