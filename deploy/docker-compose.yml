@@ -2,8 +2,8 @@
 # 链路：Cloudflare（proxied AAAA + Authenticated Origin Pulls mTLS）
 #       → 宿主 ipvlan_docker IPv6 → nginx:443 → persona-brain:8000（bridge 内网，可多副本）。
 #
-# 当前阶段：服务器上从源码构建（deploy/ 与 server/ 一并同步）；
-# 长期目标为服务器只 pull 版本化镜像，切换方式见 README.md。
+# 生产默认从 GHCR 拉取 CI 发布的版本化镜像，deploy/pull.sh 负责拉取与应用副本数；
+# build: 段保留作离线源码构建回退，可通过 PERSONA_*_IMAGE 覆盖镜像仓库。
 
 name: persona_ar
 
@@ -11,7 +11,7 @@ services:
   # 情感大脑后端：仅容器网络可达，不 publish 端口；数据目录持久化到 ./data。
   # 不设置 container_name，Compose 才能扩展同名服务的多个副本；nginx 会轮询 DNS 返回的全部地址。
   persona-brain:
-    image: ${PERSONA_BRAIN_IMAGE:-persona-brain}:${IMAGE_TAG:-local}
+    image: ${PERSONA_BRAIN_IMAGE:-ghcr.io/shanwuyinshe/persona-ar-brain}:${IMAGE_TAG:-local}
     build:
       context: ../server
       dockerfile: Dockerfile
@@ -131,7 +131,7 @@ services:
 
   # 边缘网关：仅 IPv6:443 对外（经 ipvlan 直连），另开 127.0.0.1:8080 健康探针。
   nginx:
-    image: ${PERSONA_AR_NGINX_IMAGE:-persona-ar-nginx}:${IMAGE_TAG:-local}
+    image: ${PERSONA_AR_NGINX_IMAGE:-ghcr.io/shanwuyinshe/persona-ar-nginx}:${IMAGE_TAG:-local}
     build:
       context: ./nginx
       args:
