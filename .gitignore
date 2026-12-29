@@ -49,4 +49,6 @@ server/**/data/
 /deploy/cert/
 /deploy/secrets/
 /deploy/data/
+/deploy/backups/
+/deploy/backups.log
 /deploy/.env

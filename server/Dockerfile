@@ -14,7 +14,8 @@ RUN go mod download
 COPY . .
 ARG APP_VERSION=2.1.0-dev
 ARG APP_COMMIT=dev
-RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w -X github.com/ShanWuYinShe/persona_ar/server/internal/api.ServerVersion=${APP_VERSION} -X github.com/ShanWuYinShe/persona_ar/server/internal/api.BuildCommit=${APP_COMMIT}" -o /build/persona-server ./cmd/server
+RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w -X github.com/ShanWuYinShe/persona_ar/server/internal/api.ServerVersion=${APP_VERSION} -X github.com/ShanWuYinShe/persona_ar/server/internal/api.BuildCommit=${APP_COMMIT}" -o /build/persona-server ./cmd/server \
+    && CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /build/persona-import ./cmd/persona-import
 
 # 阶段 2: 极简生产运行镜像
 FROM alpine:3.20
@@ -24,6 +25,7 @@ WORKDIR /app
 RUN apk add --no-cache ca-certificates tzdata curl
 
 COPY --from=builder /build/persona-server /app/persona-server
+COPY --from=builder /build/persona-import /app/persona-import
 
 # 创建数据与持久化目录
 RUN mkdir -p /app/data/tts_cache

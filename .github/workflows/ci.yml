@@ -114,6 +114,8 @@ jobs:
         run: |
           bash -n deploy/scale.sh
           bash -n deploy/pull.sh
+          bash -n deploy/import-files.sh
+          bash -n deploy/backup-postgres.sh
           AR_DOMAIN=example.invalid AR_IPV6=2001:db8::2 BRAIN_REPLICAS=2 IMAGE_TAG=v2.4.0 \
             PERSONA_BRAIN_IMAGE=ghcr.io/shanwuyinshe/persona-ar-brain \
             PERSONA_AR_NGINX_IMAGE=ghcr.io/shanwuyinshe/persona-ar-nginx \
@@ -127,10 +129,27 @@ jobs:
             docker compose -f deploy/docker-compose.yml config --format json | \
             python3 -c 'import json,sys; c=json.load(sys.stdin)["services"]; assert c["persona-brain"]["image"] == "ghcr.io/shanwuyinshe/persona-ar-brain:v2.4.0"; assert c["nginx"]["image"] == "ghcr.io/shanwuyinshe/persona-ar-nginx:v2.4.0"'
           echo "OK: deploy compose 支持 GHCR 镜像、2 副本且未固定 container_name"
+          AR_DOMAIN=example.invalid AR_IPV6=2001:db8::2 BRAIN_REPLICAS=1 IMAGE_TAG=v2.4.0 \
+            COMPOSE_SHARED_DATA=1 POSTGRES_DB=persona_ar POSTGRES_USER=persona_ar \
+            POSTGRES_PASSWORD=test-postgres REDIS_PASSWORD=test-redis \
+            DATABASE_URL=postgres://persona_ar:test-postgres@postgres:5432/persona_ar?sslmode=disable \
+            REDIS_URL=redis://:test-redis@redis:6379/0 \
+            STORAGE_BACKEND=postgres SHARED_STATE_BACKEND=redis \
+            docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.shared.yml config -q
+          AR_DOMAIN=example.invalid AR_IPV6=2001:db8::2 BRAIN_REPLICAS=1 IMAGE_TAG=v2.4.0 \
+            COMPOSE_SHARED_DATA=1 POSTGRES_DB=persona_ar POSTGRES_USER=persona_ar \
+            POSTGRES_PASSWORD=test-postgres REDIS_PASSWORD=test-redis \
+            DATABASE_URL=postgres://persona_ar:test-postgres@postgres:5432/persona_ar?sslmode=disable \
+            REDIS_URL=redis://:test-redis@redis:6379/0 \
+            STORAGE_BACKEND=postgres SHARED_STATE_BACKEND=redis \
+            docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.shared.yml config --format json | \
+            python3 -c 'import json,sys; c=json.load(sys.stdin)["services"]; b=c["persona-brain"]; p=c["postgres"]; r=c["redis"]; assert set(c) == {"persona-brain","nginx","postgres","redis"}; assert set(b["networks"]) == {"edge","data"}; assert b["depends_on"]["postgres"]["condition"] == "service_healthy"; assert b["depends_on"]["redis"]["condition"] == "service_healthy"; assert set(p["networks"]) == {"data"}; assert set(r["networks"]) == {"data"}; assert "ports" not in p and "ports" not in r; assert any(v["target"] == "/var/lib/postgresql" for v in p["volumes"]); assert any(v["target"] == "/data" for v in r["volumes"])'
+          echo "OK: shared compose 提供仅内网可达的独立 Postgres/Redis 与持久卷"
 
       - name: Build server Docker image
         run: |
           docker build -t persona-ar-server:test --build-arg APP_VERSION=${GITHUB_SHA::7} --build-arg APP_COMMIT=${GITHUB_SHA} ./server
+          docker run --rm --entrypoint /bin/sh persona-ar-server:test -c 'test -x /app/persona-server && test -x /app/persona-import'
 
   build-android:
     name: Android Build Validation
