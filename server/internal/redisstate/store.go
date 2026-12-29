@@ -133,6 +133,22 @@ func (s *Store) Close() error {
 	return s.client.Close()
 }
 
+// Client 返回内部 Redis 客户端，供同模块的共享状态实现（如 Space Hub）复用连接池。
+func (s *Store) Client() *redis.Client {
+	if s == nil {
+		return nil
+	}
+	return s.client
+}
+
+// Prefix 返回已规范化的键前缀（含末尾冒号）。
+func (s *Store) Prefix() string {
+	if s == nil {
+		return normalizePrefix("")
+	}
+	return s.prefix
+}
+
 // TakeToken 原子消耗一个令牌；响应中的 RetryAfter 为距离下一个令牌可用的等待时间。
 func (s *Store) TakeToken(
 	ctx context.Context,

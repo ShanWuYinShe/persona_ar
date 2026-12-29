@@ -54,6 +54,7 @@ var (
 	ErrInvalidInteraction  = errors.New("不支持的互动类型")
 	ErrTargetNotFound      = errors.New("互动目标不存在或不在同一房间")
 	ErrUserAlreadyDeployed = errors.New("你已派出一个替身，请先收回当前替身再加入")
+	ErrSpaceUnavailable    = errors.New("共享空间服务暂不可用")
 )
 
 // InteractionKindLabels 互动类型白名单（key 为协议值，value 为中文展示名）。
@@ -325,8 +326,8 @@ func DefaultConfig() Config {
 	return Config{EmptyRoomTTL: defaultEmptyRoomTTL, SweepInterval: defaultSweepInterval}
 }
 
-// DefaultHub 是服务端全局共享空间实例。
-var DefaultHub = NewHub(DefaultConfig())
+// DefaultHub 是服务端全局共享空间实例；bootstrap 可在 Redis 模式下替换实现。
+var DefaultHub Service = NewHub(DefaultConfig())
 
 // Hub 管理所有房间及其成员状态，内部以单把读写锁保护。
 type Hub struct {
@@ -369,6 +370,7 @@ type participant struct {
 	transform      *Transform
 
 	send              chan []byte
+	connID            string
 	lastPoseBroadcast time.Time
 	pendingPose       bool
 	poseTimer         *time.Timer
@@ -637,6 +639,12 @@ type Subscription struct {
 	participantID string
 	messages      chan []byte
 	closed        bool
+	hooks         subscriptionHooks
+}
+
+type subscriptionHooks interface {
+	push(payload []byte) bool
+	close()
 }
 
 // Messages 返回该连接的下行消息队列；队列由 Hub 在成员离线时关闭。
@@ -649,6 +657,9 @@ func (s *Subscription) Push(v any) bool {
 	payload, err := json.Marshal(v)
 	if err != nil {
 		return false
+	}
+	if s.hooks != nil {
+		return s.hooks.push(payload)
 	}
 	s.hub.mu.RLock()
 	defer s.hub.mu.RUnlock()
@@ -669,6 +680,10 @@ func (s *Subscription) Push(v any) bool {
 
 // Close 标记该连接离线：把参与者移出房间并通知剩余成员；房间清空后交由 TTL 清理。
 func (s *Subscription) Close() {
+	if s.hooks != nil {
+		s.hooks.close()
+		return
+	}
 	s.hub.closeSubscription(s)
 }
 

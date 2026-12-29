@@ -2,6 +2,8 @@
 
 > 服务端：`server/internal/space` + `server/internal/api/space_routes.go`。本文数值/字段均标 `file:line`，以代码为准。
 
+部署模式：默认 `SHARED_STATE_BACKEND=memory` 使用单实例 `Hub`；配置 Redis 后启用 `RedisHub`，房间事实、单替身索引与 presence 心跳进入 Redis，各实例只保留本地 WebSocket 队列并通过 Pub/Sub 同步快照、位姿、互动与对战。Redis 故障返回 503，不把共享模式静默降级为实例内房间。
+
 ## 1. 坐标约定
 
 - **上报口径**：客户端用 WS `pose` 帧上报**本地 AR 世界位姿** `(x, z, yaw)`（米/度），服务端存本地值（`space_routes.go:154-159` → `hub.UpdatePose`）。
@@ -21,7 +23,7 @@
 | `POST /rooms/:room_id/calibrate` 校准 | `participant_id`、`a{x,z}`、`b{x,z}`（`space_routes.go:46-50`；`Point` 在 `hub.go:73-77`） | `CalibrateResult{ok, waiting_for_peer, snapshot}`（`hub.go:139-143`） |
 
 - **校准语义**：房主与访客轻触**同一对物理点** A/B；基线须 ≥0.15m（`MinBaselineMeters`，`hub.go:24`，过短回 400）。`calibrated` 仅当房主与至少一名访客都 `calibrationReady`（有校准且 `transform.Valid`，`hub.go:382-384`）才为 `true`（判定 `hub.go:958-969`）。`self.transform` 是本人 local→room 变换（无有效变换时为 `null`，`hub.go:1012-1015`）。重复校准以最后一次为准（`hub.go:584-588`）。
-- **错误码映射**（统一 `{"detail": "..."}`，`space_routes.go:64-80`）：404 房间/码/成员/目标不存在（`:66-70`）；400 基线过短/位姿非法/互动类型非法（`:71-74`）；**409 单替身约束**——同一 `user_id` 已有在场替身时创建/加入被拒（`ErrUserAlreadyDeployed`，`hub.go:56`，校验在 `hub.go:478-480`/`513-515`，跨房间扫描在 `hub.go:854-867`）；其余 500。`user_id` 为空跳过该校验（`hub.go:856-858`）。
+- **错误码映射**（统一 `{"detail": "..."}`，`space_routes.go:64-80`）：404 房间/码/成员/目标不存在（`:66-70`）；400 基线过短/位姿非法/互动类型非法（`:71-74`）；**409 单替身约束**——同一 `user_id` 已有在场替身时创建/加入被拒（`ErrUserAlreadyDeployed`，`hub.go:56`，校验在 `hub.go:478-480`/`513-515`，跨房间扫描在 `hub.go:854-867`）；Redis 共享模式运行态故障返回 503；其余 500。`user_id` 为空跳过该校验（`hub.go:856-858`）。
 - 空房 TTL：空房保留 10 分钟后由后台 sweep 删除（`defaultEmptyRoomTTL=10*time.Minute`，`hub.go:43`；清理在 `hub.go:458-462`）。
 
 ## 3. WebSocket

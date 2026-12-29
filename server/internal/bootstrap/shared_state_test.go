@@ -15,6 +15,7 @@ import (
 	"github.com/ShanWuYinShe/persona_ar/server/internal/api"
 	"github.com/ShanWuYinShe/persona_ar/server/internal/config"
 	"github.com/ShanWuYinShe/persona_ar/server/internal/llm"
+	"github.com/ShanWuYinShe/persona_ar/server/internal/space"
 )
 
 func TestConfigureSharedStateValidation(t *testing.T) {
@@ -79,6 +80,9 @@ func TestConfigureSharedStateRedisSharesLimitersAndQuota(t *testing.T) {
 	t.Cleanup(runtime.Close)
 	if runtime.Backend() != "redis" {
 		t.Fatalf("共享状态后端应为 redis: %q", runtime.Backend())
+	}
+	if _, ok := space.DefaultHub.(*space.RedisHub); !ok {
+		t.Fatalf("Redis 模式未替换 Space Hub: %T", space.DefaultHub)
 	}
 
 	newRouter := func() *gin.Engine {
