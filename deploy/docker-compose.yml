@@ -11,7 +11,7 @@ services:
   # 情感大脑后端：仅容器网络可达，不 publish 端口；数据目录持久化到 ./data。
   # 不设置 container_name，Compose 才能扩展同名服务的多个副本；nginx 会轮询 DNS 返回的全部地址。
   persona-brain:
-    image: persona-brain:${IMAGE_TAG:-local}
+    image: ${PERSONA_BRAIN_IMAGE:-persona-brain}:${IMAGE_TAG:-local}
     build:
       context: ../server
       dockerfile: Dockerfile
@@ -131,7 +131,7 @@ services:
 
   # 边缘网关：仅 IPv6:443 对外（经 ipvlan 直连），另开 127.0.0.1:8080 健康探针。
   nginx:
-    image: persona-ar-nginx:${IMAGE_TAG:-local}
+    image: ${PERSONA_AR_NGINX_IMAGE:-persona-ar-nginx}:${IMAGE_TAG:-local}
     build:
       context: ./nginx
       args:

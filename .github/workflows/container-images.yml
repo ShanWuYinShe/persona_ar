@@ -1,0 +1,108 @@
+name: Container Images
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: container-images-${{ github.ref }}
+  # PR 连续推送只保留最新构建；main 与 tag 发布必须完成，避免不可变 sha-* 镜像被取消。
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build-image:
+    name: Build ${{ matrix.name }} image
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: server
+            image: persona-ar-brain
+            context: ./server
+            dockerfile: ./server/Dockerfile
+          - name: nginx
+            image: persona-ar-nginx
+            context: ./deploy/nginx
+            dockerfile: ./deploy/nginx/Dockerfile
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build（main/tag 推送 GHCR）
+        env:
+          MATRIX_NAME: ${{ matrix.name }}
+          MATRIX_IMAGE: ${{ matrix.image }}
+          BUILD_CONTEXT: ${{ matrix.context }}
+          DOCKERFILE: ${{ matrix.dockerfile }}
+          REGISTRY_TOKEN: ${{ github.token }}
+        run: |
+          owner="$(printf '%s' "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          image="ghcr.io/${owner}/${MATRIX_IMAGE}"
+          short="${GITHUB_SHA::12}"
+          push=false
+
+          case "${GITHUB_EVENT_NAME}:${GITHUB_REF_TYPE}" in
+            pull_request:*)
+              tags=("pr-${GITHUB_SHA::7}")
+              version="pr-${GITHUB_SHA::7}"
+              ;;
+            *:tag)
+              tags=("${GITHUB_REF_NAME}" "sha-${short}")
+              version="${GITHUB_REF_NAME}"
+              push=true
+              ;;
+            *)
+              tags=("main" "sha-${short}")
+              version="main-${GITHUB_SHA::7}"
+              push=true
+              ;;
+          esac
+
+          build_args=(
+            build
+            --platform linux/amd64
+            --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}"
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}"
+          )
+          if [ "${MATRIX_NAME}" = "server" ]; then
+            build_args+=(
+              --build-arg "APP_VERSION=${version}"
+              --build-arg "APP_COMMIT=${GITHUB_SHA}"
+            )
+          else
+            build_args+=(
+              --build-arg "NGINX_VERSION=1.30.4"
+              --build-arg "APK_MIRROR=mirrors.aliyun.com"
+            )
+          fi
+          for tag in "${tags[@]}"; do
+            build_args+=(-t "${image}:${tag}")
+          done
+
+          if [ "${push}" = "true" ]; then
+            printf '%s' "${REGISTRY_TOKEN}" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+          fi
+          docker "${build_args[@]}" -f "${DOCKERFILE}" "${BUILD_CONTEXT}"
+          if [ "${push}" = "true" ]; then
+            for tag in "${tags[@]}"; do
+              docker push "${image}:${tag}"
+            done
+          fi
+
+          {
+            echo "### ${MATRIX_NAME} image"
+            echo
+            echo "- image: \`${image}\`"
+            echo "- tags: \`${tags[*]}\`"
+            echo "- pushed: \`${push}\`"
+          } >> "${GITHUB_STEP_SUMMARY}"
